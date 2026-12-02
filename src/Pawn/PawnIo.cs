@@ -202,6 +202,56 @@ namespace FoxideDisk
         }
 
         // ---------------------------------------------------------------- installation
+        /// <summary>Installed driver version from its uninstall entry (e.g. "2.1.0.0"), null when not installed.</summary>
+        public static string InstalledVersion
+        {
+            get
+            {
+                try
+                {
+                    using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"))
+                        return k == null ? null : k.GetValue("DisplayVersion") as string;
+                }
+                catch { return null; }
+            }
+        }
+
+        /// <summary>Latest PawnIO.Setup release tag on GitHub ("2.2.0"); null + error when it could not be read.</summary>
+        public static string LatestVersion(out string error)
+        {
+            error = null;
+            try
+            {
+                try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
+                var req = (HttpWebRequest)WebRequest.Create(SetupApi);
+                req.UserAgent = "FoxideHelper/" + Updater.CurrentText; req.Accept = "application/vnd.github+json"; req.Timeout = 15000;
+                string json;
+                using (var r = req.GetResponse()) using (var rd = new StreamReader(r.GetResponseStream())) json = rd.ReadToEnd();
+                var d = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+                var tag = d != null && d.ContainsKey("tag_name") ? d["tag_name"] as string : null;
+                if (string.IsNullOrEmpty(tag)) { error = L.T("GitHub не вернул номер версии."); return null; }
+                return tag.TrimStart('v', 'V');
+            }
+            catch (Exception ex) { error = ex.Message; return null; }
+        }
+
+        /// <summary>True when 'latest' is newer than 'installed' (missing parts count as 0).</summary>
+        public static bool IsNewer(string latest, string installed)
+        {
+            Version a, b;
+            if (!Version.TryParse(Norm(latest), out a)) return false;
+            if (!Version.TryParse(Norm(installed), out b)) return true;
+            return a > b;
+        }
+
+        static string Norm(string v)
+        {
+            if (string.IsNullOrEmpty(v)) return "";
+            var parts = new List<string>(v.Trim().TrimStart('v', 'V').Split('.'));
+            while (parts.Count < 4) parts.Add("0");
+            return string.Join(".", parts.GetRange(0, 4).ToArray());
+        }
+
         /// <summary>
         /// Download the official installer from GitHub (SHA-256 checked against the digest GitHub reports, Authenticode
         /// signature must be valid) and run it. Blocks until the installer exits. Returns null on success, else the reason.

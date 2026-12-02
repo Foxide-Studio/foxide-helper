@@ -114,10 +114,12 @@ namespace FoxideDisk
         public bool Ejecting;
         public event EventHandler EjectClicked;
         bool iconHover, downOnIcon;
+        readonly string issue;   // DiskIssues.Badge: first problem of the disk, null when fine
 
         public DiskCard(DiskInfo d)
         {
-            Disk = d; Height = Theme.Dp(d.VolumesSize > 0 ? 108 : 82); Cursor = Cursors.Hand;
+            issue = DiskIssues.Badge(d);
+            Disk = d; Height = Theme.Dp(d.VolumesSize > 0 ? (issue != null ? 126 : 108) : 102); Cursor = Cursors.Hand;
             CanEject = d.Kind == DiskKind.Removable && !d.IsProtected;
         }
 
@@ -234,6 +236,15 @@ namespace FoxideDisk
                 DrawT(g, (int)Math.Round(f * 100) + " %", Theme.Small, new Rectangle(x + w - pw, y4, pw, Theme.Dp(16)), Look.UsageColor(f), RightMid);
                 Look.DrawUsageBar(g, new RectangleF(x, y4 + Theme.Dpf(19), w, Theme.Dpf(5)), f);
             }
+            // problem line (DiskIssues): "Не инициализирован", "Не распределено 120 ГБ", … — or the size of a disk without volumes
+            int yi = Theme.Dp(d.VolumesSize > 0 ? 102 : 76);
+            if (issue != null)
+            {
+                DrawT(g, "", Theme.Glyph(9f), new Rectangle(x, yi, Theme.Dp(16), Theme.Dp(18)), P.Warning, LeftMid);
+                DrawT(g, issue, Theme.Small, new Rectangle(x + Theme.Dp(18), yi, w - Theme.Dp(18), Theme.Dp(18)), P.Warning, LeftMid | TextFormatFlags.EndEllipsis);
+            }
+            else if (d.VolumesSize == 0)
+                DrawT(g, L.F("Нет томов  ·  объём {0}", DiskService.FormatSize(d.Size)), Theme.Small, new Rectangle(x, yi, w, Theme.Dp(18)), P.Muted, LeftMid);
         }
     }
 
@@ -314,7 +325,7 @@ namespace FoxideDisk
         public PartitionTable(DiskInfo d) { disk = d; }
         int RowH { get { return Theme.Dp(34); } }
 
-        public int HeightFor(int width) { return RowH * (Math.Max(1, disk.Partitions.Count) + 1); }
+        public int HeightFor(int width) { return RowH * (Math.Max(1, DiskIssues.Layout(disk).Count) + 1); }
 
         protected override void Dispose(bool disposing) { if (disposing) tip.Dispose(); base.Dispose(disposing); }
 
@@ -357,19 +368,21 @@ namespace FoxideDisk
             }
             using (var pen = new Pen(P.Border)) g.DrawLine(pen, 0, RowH - 1, Width, RowH - 1);
 
-            if (disk.Partitions.Count == 0)
+            var rows = DiskIssues.Layout(disk);   // partitions + unallocated gaps (IsGap)
+            if (rows.Count == 0)
             {
                 DrawT(g, L.T("Разделов нет — диск пуст или не инициализирован."), Theme.Body, new Rectangle(0, RowH, Width, RowH), P.Muted, LeftMid);
                 return;
             }
-            var colors = Look.PartColors(disk.Partitions);
-            for (int i = 0; i < disk.Partitions.Count; i++)
+            var pcolors = Look.PartColors(disk.Partitions);
+            var colors = rows.Select(r => r.IsGap ? Theme.Mix(P.Surface2, P.Surface, .2f) : pcolors[disk.Partitions.IndexOf(r)]).ToArray();
+            for (int i = 0; i < rows.Count; i++)
             {
-                var p = disk.Partitions[i];
+                var p = rows[i];
                 int y = RowH * (i + 1);
                 string[] cells =
                 {
-                    "", p.Number.ToString(CultureInfo.InvariantCulture), p.Type,
+                    "", p.IsGap ? "—" : p.Number.ToString(CultureInfo.InvariantCulture), p.Type,
                     p.Letter != '\0' ? p.Letter + ":" : "—",
                     p.Label.Length > 0 ? p.Label : "—",
                     p.FileSystem.Length > 0 ? p.FileSystem : "—",
@@ -381,16 +394,37 @@ namespace FoxideDisk
                 for (int c = 0; c < cells.Length; c++)
                 {
                     if (c == 0)
-                        Theme.FillRound(g, colors[i], new RectangleF(x + 2, y + RowH / 2f - Theme.Dpf(6), Theme.Dpf(12), Theme.Dpf(12)), Theme.Dpf(3));
+                    {
+                        var sw = new RectangleF(x + 2, y + RowH / 2f - Theme.Dpf(6), Theme.Dpf(12), Theme.Dpf(12));
+                        Theme.FillRound(g, colors[i], sw, Theme.Dpf(3));
+                        if (p.IsGap) Theme.DrawRound(g, P.Border, sw, Theme.Dpf(3));
+                    }
                     else if (c == 8 && Actions)
-                        DrawActions(g, p, new Rectangle(x, y, ws[c], RowH));
+                    {
+                        if (p.IsGap) DrawGapAction(g, p, new Rectangle(x, y, ws[c], RowH));
+                        else DrawActions(g, p, new Rectangle(x, y, ws[c], RowH));
+                    }
                     else if (ws[c] > 0)
-                        DrawT(g, cells[c], Theme.Body, new Rectangle(x, y, ws[c] - 6, RowH), p.IsService && c == 2 ? P.Muted : P.Text, c >= 6 ? RightMid : LeftMid);
+                        DrawT(g, cells[c], Theme.Body, new Rectangle(x, y, ws[c] - 6, RowH), (p.IsService || p.IsGap) && c == 2 ? P.Muted : P.Text, c >= 6 ? RightMid : LeftMid);
                     x += ws[c];
                 }
-                if (i < disk.Partitions.Count - 1)
+                if (i < rows.Count - 1)
                     using (var pen = new Pen(Theme.Mix(P.Surface, P.Border, .6f))) g.DrawLine(pen, 0, y + RowH - 1, Width, y + RowH - 1);
             }
+        }
+
+        /// <summary>Unallocated row: one "create volume" button (raises "create").</summary>
+        void DrawGapAction(Graphics g, PartInfo p, Rectangle cell)
+        {
+            var P = Theme.P;
+            bool on = p.Size >= DiskIssues.MinGap && !disk.IsReadOnly && !disk.IsOffline;
+            int bs = Theme.Dp(30);
+            var r = new Rectangle(cell.Right - bs, cell.Y + (cell.Height - Theme.Dp(28)) / 2, bs, Theme.Dp(28));
+            hits.Add(new Hit { R = r, P = p, Action = "create", Enabled = on,
+                Tip = on ? L.T("Создать том в свободном месте") : L.T("Область слишком мала или диск недоступен для записи") });
+            bool hov = hover != null && hover.R == r;
+            if (hov && on) Theme.FillRound(g, Theme.Mix(P.Surface, P.Text, .08f), r, Theme.Dpf(6));
+            DrawT(g, "", Theme.Glyph(10.5f), r, !on ? Theme.Mix(P.Muted, P.Surface, .55f) : hov ? P.Accent : P.Muted, CenterMid);
         }
 
         void DrawActions(Graphics g, PartInfo p, Rectangle cell)

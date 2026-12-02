@@ -548,7 +548,77 @@ namespace FoxideDisk
             Font = Theme.Body;
             Items.AddRange(items);
         }
-        public void ApplyTheme() { BackColor = Theme.P.Surface2; ForeColor = Theme.P.Text; Invalidate(); }
+        public void ApplyTheme() { BackColor = Theme.P.Surface2; ForeColor = Theme.P.Text; Invalidate(); if (popup != null) popup.Retheme(); }
+
+        // ---- pop-up list (ComboLBox): Windows erases it with the light window colour and draws a bare system frame before
+        // our items are painted (and the open animation captures that) — a white flash in the dark theme. The list window
+        // is subclassed: background and frame are always painted in theme colours, also inside WM_PRINT used by the animation.
+        [StructLayout(LayoutKind.Sequential)]
+        struct COMBOBOXINFO { public int cbSize; public RECT rcItem, rcButton; public int stateButton; public IntPtr hwndCombo, hwndItem, hwndList; }
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
+        [DllImport("user32.dll")] static extern bool GetComboBoxInfo(IntPtr h, ref COMBOBOXINFO i);
+        [DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr h);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string id);
+        PopupList popup;
+
+        public IntPtr ListHandle { get { return popup != null ? popup.Handle : IntPtr.Zero; } }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            var ci = new COMBOBOXINFO(); ci.cbSize = Marshal.SizeOf(typeof(COMBOBOXINFO));
+            if (GetComboBoxInfo(Handle, ref ci) && ci.hwndList != IntPtr.Zero)
+            {
+                popup = new PopupList();
+                popup.AssignHandle(ci.hwndList);
+                popup.Retheme();
+            }
+        }
+        protected override void OnHandleDestroyed(EventArgs e) { if (popup != null) { popup.ReleaseHandle(); popup = null; } base.OnHandleDestroyed(e); }
+
+        sealed class PopupList : NativeWindow
+        {
+            public void Retheme() { try { SetWindowTheme(Handle, Theme.P.Dark ? "DarkMode_Explorer" : "Explorer", null); } catch { } }
+
+            void Frame(IntPtr dc, int w, int h)
+            {
+                using (var g = Graphics.FromHdc(dc))
+                using (var pen = new Pen(Theme.P.Outline)) g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                switch (m.Msg)
+                {
+                    case 0x0014:   // WM_ERASEBKGND
+                        using (var g = Graphics.FromHdc(m.WParam))
+                        using (var b = new SolidBrush(Theme.P.Surface2)) g.FillRectangle(b, g.VisibleClipBounds);
+                        m.Result = (IntPtr)1;
+                        return;
+                    case 0x0085:   // WM_NCPAINT
+                    {
+                        RECT wr; GetWindowRect(Handle, out wr);
+                        IntPtr dc = GetWindowDC(Handle);
+                        try { Frame(dc, wr.r - wr.l, wr.b - wr.t); } finally { ReleaseDC(Handle, dc); }
+                        m.Result = IntPtr.Zero;
+                        return;
+                    }
+                    case 0x0317:   // WM_PRINT (drop-down animation): background, then the system print (items), then our frame over the system one
+                    {
+                        RECT wr; GetWindowRect(Handle, out wr);
+                        int w = wr.r - wr.l, h = wr.b - wr.t;
+                        using (var g = Graphics.FromHdc(m.WParam))
+                        using (var b = new SolidBrush(Theme.P.Surface2)) g.FillRectangle(b, 0, 0, w, h);
+                        base.WndProc(ref m);
+                        Frame(m.WParam, w, h);
+                        return;
+                    }
+                }
+                base.WndProc(ref m);
+            }
+        }
 
         // Windows draws the drop-down button and border with light system colours even in Flat style, and repaints them
         // on hover — painting our chrome over it afterwards made a light frame flash in the dark theme. The closed
@@ -605,7 +675,7 @@ namespace FoxideDisk
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, "", Theme.Glyph(8f), new Rectangle(r.Width - bw - 1, 0, bw, r.Height),
                 Enabled ? P.Muted : Theme.Mix(P.Muted, P.Surface, .5f), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            using (var pen = new Pen(Focused || DroppedDown ? P.Accent : hover && Enabled ? Theme.Mix(P.Border, P.Text, .25f) : P.Border))
+            using (var pen = new Pen(Focused || DroppedDown ? P.Accent : hover && Enabled ? Theme.Mix(P.Outline, P.Text, .25f) : P.Outline))
                 g.DrawRectangle(pen, 0, 0, r.Width - 1, r.Height - 1);
         }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
@@ -625,7 +695,7 @@ namespace FoxideDisk
                 using (var b = new SolidBrush(bg)) g.FillRectangle(b, r.Width - bw - 1, 1, bw, r.Height - 2);
                 TextRenderer.DrawText(g, "", Theme.Glyph(8f), new Rectangle(r.Width - bw - 1, 0, bw, r.Height),
                     Enabled ? P.Muted : Theme.Mix(P.Muted, P.Surface, .5f), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-                using (var pen = new Pen(Focused || DroppedDown ? P.Accent : P.Border)) g.DrawRectangle(pen, 0, 0, r.Width - 1, r.Height - 1);
+                using (var pen = new Pen(Focused || DroppedDown ? P.Accent : P.Outline)) g.DrawRectangle(pen, 0, 0, r.Width - 1, r.Height - 1);
                 using (var pen = new Pen(bg)) g.DrawRectangle(pen, 1, 1, r.Width - 3, r.Height - 3);
             }
         }

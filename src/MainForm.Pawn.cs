@@ -138,16 +138,6 @@ namespace FoxideDisk
         }
 
         // ---------------------------------------------------------------- Settings → driver
-        static string PawnVersion()
-        {
-            try
-            {
-                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"))
-                    return k == null ? null : k.GetValue("DisplayVersion") as string;
-            }
-            catch { return null; }
-        }
-
         static string PawnUninstallCommand()
         {
             try
@@ -161,7 +151,7 @@ namespace FoxideDisk
         Control SettingsPawnCard()
         {
             var card = Card(L.T("Расширенные датчики (драйвер PawnIO)"));
-            string problem = PawnIo.Problem(), ver = PawnVersion();
+            string problem = PawnIo.Problem(), ver = PawnIo.InstalledVersion;
             card.Controls.Add(new TextBlock(problem == null ? L.T("Драйвер работает.") + (ver != null ? " " + L.F("Версия {0}.", ver) : "") : problem, TStyle.Bold));
             card.Controls.Add(new TextBlock(L.T("Драйвер даёт точные температуры и мощность процессора, обороты и управление кулерами платы и температуру памяти. Его используют и другие программы мониторинга (LibreHardwareMonitor, FanControl)."), TStyle.Small));
             var tg = new Toggle(L.T("Использовать драйвер PawnIO"), Settings.UsePawnIo);
@@ -186,6 +176,40 @@ namespace FoxideDisk
             }
             else
             {
+                var upd = new FlatButton(L.T("Проверить обновление"), BtnKind.Secondary, "\uE895");
+                upd.Click += async (s, e) =>
+                {
+                    if (pawnInstalling) return;
+                    upd.Enabled = false;
+                    Telemetry.Count("action.pawnio_update_check");
+                    string err = null, have = PawnIo.InstalledVersion;
+                    string latest = await System.Threading.Tasks.Task.Run(() => { string er; var v = PawnIo.LatestVersion(out er); err = er; return v; });
+                    if (IsDisposed) return;
+                    upd.Enabled = true;
+                    if (latest == null)
+                    {
+                        FxMessage.Show(this, L.T("Не удалось проверить обновление драйвера.") + (string.IsNullOrEmpty(err) ? "" : Environment.NewLine + err), L.T("Драйвер PawnIO"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    if (!PawnIo.IsNewer(latest, have))
+                    {
+                        FxMessage.Show(this, L.F("Установлена актуальная версия драйвера ({0}).", have ?? latest), L.T("Драйвер PawnIO"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                    if (!FxMessage.Confirm(this, L.T("Обновление драйвера PawnIO"),
+                        L.F("Доступна версия {0} (установлена {1}). Скачать с GitHub и установить? Windows попросит подтвердить запуск установщика.", latest, have ?? "—"),
+                        L.T("Обновить"), false)) return;
+                    pawnInstalling = true; upd.Enabled = false;
+                    Telemetry.Count("action.pawnio_update");
+                    ResetPawnSensors();                       // fans back to auto, handles closed while the driver is replaced
+                    string ierr = await System.Threading.Tasks.Task.Run(() => PawnIo.Install(null));
+                    pawnInstalling = false;
+                    if (IsDisposed) return;
+                    if (ierr != null) FxMessage.Show(this, ierr, L.T("Драйвер PawnIO"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ResetPawnSensors();
+                    if (section == "settings") BuildSettings();
+                };
+                row.Add(upd, 230);
                 var remove = new FlatButton(L.T("Удалить драйвер PawnIO"), BtnKind.Danger, "\uE74D");
                 remove.Click += async (s, e) =>
                 {

@@ -16,7 +16,7 @@ Download `FoxideHelper.exe` from [Releases](https://github.com/Foxide-Studio/fox
 data and does not allow repartitioning. Settings and pending reports are kept in `Documents\Foxide Helper` (or `%AppData%\Foxide Helper` if Documents is not writable) —
 nothing is written next to the exe. Files of older versions are moved there automatically.
 
-The interface is available in **English** and **Russian** (Settings → Appearance → Language).
+The interface is available in **English**, **Russian** and **Serbian** (Latin script) — Settings → Appearance → Language.
 
 ## Features
 ### Home
@@ -36,6 +36,10 @@ and maximum since the program started.
 - **Wipe:** `diskpart clean` (or `clean all`, writing zeros) → GPT/MBR → a single NTFS / exFAT / FAT32 partition (FAT32 also on disks over 32 GB).
   The system disk is locked. You must type the disk number to start, and the program re-checks that it is still the same disk.
 - Safe removal of USB drives, changing drive letters.
+- **Problem disks** are flagged in the list and fixed right on the Overview, without Disk Management: offline, read-only,
+  not initialized (GPT / MBR, then a volume at once), unallocated space (create a volume or extend the neighbouring one),
+  a volume without a letter, a partition without a file system (RAW), a BitLocker-locked volume. Every action asks first;
+  the system disk is never initialized or formatted.
 
 ### System
 - **Memory:** usage, modules (manufacturer, size, speed, slots), a quick in-Windows test (MemTest-style patterns over the memory available
@@ -43,11 +47,19 @@ and maximum since the program started.
 - **Processor:** CPU stress test on all cores with load, clock, temperature, GFLOPS and computation-error checks.
 - **Graphics card:** every adapter is detected — model, video memory, driver version and date, display mode, PCIe link,
   power limit, max clocks and VBIOS (NVIDIA); OpenGL stress test with load, temperature, clock and power.
-- **Battery** (laptops): health and wear (full charge vs. design capacity), charge cycles, power draw, voltage, temperature,
-  and a discharge test under CPU / CPU+GPU load that measures average and peak power, runtime and real capacity.
 - **Cooling:** CPU, GPU and memory temperatures and fans that Windows and the graphics drivers expose; NVIDIA GPU fan speed
   control where the driver allows it (fans return to automatic on exit). No drivers are installed — motherboard and case fans
   and memory temperature usually need the motherboard vendor's software.
+
+### Accessories
+- **Gamepad:** Xbox / XInput controllers as a layout — buttons, D-pad, triggers with travel, sticks with their path and range,
+  stick drift at rest, rumble test of each motor, wireless battery level; other controllers with their axes and buttons.
+- **Keyboard:** a full-size layout — held keys light up, tested ones turn green, chatter is marked; how many keys go through at once,
+  key and scan codes. Keys are read only while the program's window is active and are never blocked.
+- **Mouse:** all five buttons with counters, the wheel in four directions, false double clicks (a worn switch), double-click interval
+  and polling rate in Hz.
+- **Battery** (laptops): health and wear (full charge vs. design capacity), charge cycles, power draw, voltage, temperature,
+  and a discharge test under CPU / CPU+GPU load that measures average and peak power, runtime and real capacity.
 
 ### Background and notifications
 - Start with Windows (a Task Scheduler task, no UAC prompt), tray icon. Its menu shows disk, CPU, GPU and memory temperatures
@@ -99,7 +111,7 @@ Only `csc.exe` from `C:\Windows\Microsoft.NET\Framework64\v4.0.30319` is needed.
 without the administrator prompt for diagnostics (`--dump file.txt`, `--shot file.png <section> <tab> <theme> [disk]`).
 
 ### Translations
-Source strings are Russian and are wrapped in `L.T("…")` / `L.F("… {0}", x)`; English pairs live in `src/lang/En.*.cs`.
+Source strings are Russian and are wrapped in `L.T("…")` / `L.F("… {0}", x)`; English pairs live in `src/lang/En.*.cs`, Serbian ones in `src/lang/Sr.*.cs` (written in Cyrillic, shown in Latin script).
 `python tools/check_lang.py` lists strings without a translation and Russian literals that are not wrapped.
 
 ## Releasing a new version

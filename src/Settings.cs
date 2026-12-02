@@ -26,7 +26,7 @@ namespace FoxideDisk
         public static int TempIntervalSec = 2;
         public static int TempWindowMin = 10;
         public static bool CheckUpdates = true;      // ask GitHub Releases for a newer version at start
-        public static string Language = "en";        // "en" | "ru"; English by default
+        public static string Language = "en";        // "en" | "ru" | "sr" | "sr-Latn"; English by default
         public static bool SendStats = true;         // anonymous usage statistics and crash reports to Foxide Studio
         public static string InstallId = "";         // random id of this copy (not tied to the PC) — counts unique installs
         public static string StatsDay = "";          // last day (yyyy-MM-dd UTC) the statistics were sent
@@ -137,7 +137,7 @@ namespace FoxideDisk
                 AlertPollHdd = Bool(d, "AlertPollHdd", AlertPollHdd);
                 TempWindowMin = Int(d, "TempWindowMin", TempWindowMin, 1, 30);
                 CheckUpdates = Bool(d, "CheckUpdates", CheckUpdates);
-                Language = Str(d, "Language", Language) == "ru" ? "ru" : "en";
+                Language = L.Normalize(Str(d, "Language", Language));
                 SendStats = Bool(d, "SendStats", SendStats);
                 InstallId = Str(d, "InstallId", "");
                 StatsDay = Str(d, "StatsDay", "");

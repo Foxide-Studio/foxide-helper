@@ -19,7 +19,7 @@ namespace FoxideDisk
             EndPage();
             Task.Run(() => BatteryService.Query()).ContinueWith(t => BeginInvoke(new Action(() =>
             {
-                if (section != "battery") return;
+                if (!AccShown("battery")) return;
                 BuildBatteryPage(t.IsFaulted ? new List<BatteryInfo>() : t.Result);
             })));
         }

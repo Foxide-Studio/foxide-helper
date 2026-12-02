@@ -123,7 +123,27 @@ namespace FoxideDisk
             return letter != p.Letter;
         }
 
+        /// <summary>Confirmation with a drop-down choice; returns the chosen index or -1 on cancel.</summary>
+        public static int AskChoice(IWin32Window owner, string caption, string text, string label, string[] items, int selected, string okText, bool danger)
+        {
+            var combo = new ThemedCombo(items);
+            combo.SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, selected));
+            var f = new FxMessage(caption, text, danger ? BannerKind.Danger : BannerKind.Info, okText, L.T("Отмена"), danger, danger ? "" : null);
+            var root = (Stack)f.Controls[0];
+            root.Controls.Add(new Row { MinHeight = 36 }.Add(new TextBlock(label, TStyle.Body) { Single = true }, 150).Add(combo, -1));
+            root.Controls.SetChildIndex(root.Controls[root.Controls.Count - 1], 1);
+            int w = f.ClientSize.Width;
+            f.ClientSize = new Size(w, root.HeightFor(w));
+            return Run(owner, f) == DialogResult.OK ? combo.SelectedIndex : -1;
+        }
+
         /// <summary>Two-button confirmation; returns true when the user accepts.</summary>
+        /// <summary>Confirmation with a warning (yellow) banner — e.g. before a stress test.</summary>
+        public static bool ConfirmWarning(IWin32Window owner, string caption, string text, string okText)
+        {
+            return Run(owner, new FxMessage(caption, text, BannerKind.Warning, okText, L.T("Отмена"), false, null)) == DialogResult.OK;
+        }
+
         public static bool Confirm(IWin32Window owner, string caption, string text, string okText, bool danger)
         {
             return Run(owner, new FxMessage(caption, text, danger ? BannerKind.Danger : BannerKind.Info, okText, L.T("Отмена"), danger,

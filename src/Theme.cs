@@ -12,6 +12,7 @@ namespace FoxideDisk
     {
         public bool Dark;
         public Color Back, Sidebar, ListBack, Surface, Surface2, Border, Text, Muted;
+        public Color Outline;     // neutral dark frame of drop-down fields and their pop-up lists (both themes)
         public Color Accent, AccentHover, AccentText, Danger, Warning, Success, Info;
         public Color[] Series;
     }
@@ -97,7 +98,7 @@ namespace FoxideDisk
             {
                 Dark = false,
                 Back = H("#F5F6F8"), Sidebar = H("#ECEEF2"), ListBack = H("#F0F2F5"),
-                Surface = H("#FFFFFF"), Surface2 = H("#ECEEF2"), Border = H("#DCE0E6"),
+                Surface = H("#FFFFFF"), Surface2 = H("#ECEEF2"), Border = H("#DCE0E6"), Outline = H("#8A919C"),
                 Text = H("#1B1E24"), Muted = H("#6B7280"),
                 Accent = H("#E8661C"), AccentHover = H("#D45A13"), AccentText = Color.White,
                 Danger = H("#D93C3C"), Warning = H("#C98A10"), Success = H("#2E9E5B"), Info = H("#2F6FDB"),
@@ -111,7 +112,7 @@ namespace FoxideDisk
             {
                 Dark = true,
                 Back = H("#16181D"), Sidebar = H("#1B1E24"), ListBack = H("#191C21"),
-                Surface = H("#22262D"), Surface2 = H("#2C3139"), Border = H("#353B45"),
+                Surface = H("#22262D"), Surface2 = H("#2C3139"), Border = H("#353B45"), Outline = H("#4A515C"),
                 Text = H("#ECEEF2"), Muted = H("#9AA2AE"),
                 Accent = H("#F27A2E"), AccentHover = H("#FF8C45"), AccentText = Color.White,
                 Danger = H("#F05252"), Warning = H("#E8B04A"), Success = H("#3DBE74"), Info = H("#5B9BFF"),

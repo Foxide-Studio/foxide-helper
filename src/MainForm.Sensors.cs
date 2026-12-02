@@ -19,9 +19,64 @@ namespace FoxideDisk
     /// <summary>Compact table: group headers, then name · value · min · max.</summary>
     public class SensorTable : FxControl, IAutoHeight
     {
-        public class Line { public bool Header; public string Name, Value, Min, Max; }
+        public class Line { public bool Header; public string Name, Value, Min, Max, Group; }
         public List<Line> Lines = new List<Line>();
         int RowH { get { return Theme.Dp(26); } }
+        int hoverRow = -1, copiedRow = -1;
+        readonly Timer copiedTimer = new Timer { Interval = 1500 };
+
+        public SensorTable()
+        {
+            Cursor = Cursors.Hand;
+            copiedTimer.Tick += (s, e) => { copiedTimer.Stop(); copiedRow = -1; Invalidate(); };
+            var menu = new ContextMenuStrip { Font = Theme.Body };
+            var one = new ToolStripMenuItem(L.T("Копировать строку"), null, (s, e) => CopyRow(menuRow));
+            var all = new ToolStripMenuItem(L.T("Копировать всю таблицу"), null, (s, e) => CopyAll());
+            menu.Items.Add(one); menu.Items.Add(all);
+            menu.Opening += (s, e) => { menuRow = hoverRow; one.Enabled = RowText(menuRow) != null; Theme.Apply(menu); };
+            ContextMenuStrip = menu;
+        }
+        int menuRow = -1;
+        protected override void Dispose(bool disposing) { if (disposing) copiedTimer.Dispose(); base.Dispose(disposing); }
+
+        int RowAt(int y) { int i = y / RowH - 1; return i >= 0 && i < Lines.Count ? i : -1; }
+
+        /// <summary>"Group · Sensor: value (min … max)" — the line copied to the clipboard.</summary>
+        string RowText(int i)
+        {
+            if (i < 0 || i >= Lines.Count || Lines[i].Header) return null;
+            var l = Lines[i];
+            string t = (string.IsNullOrEmpty(l.Group) ? "" : l.Group + " · ") + l.Name + ": " + l.Value;
+            if (!string.IsNullOrEmpty(l.Min) || !string.IsNullOrEmpty(l.Max)) t += "  (" + L.T("мин.") + " " + l.Min + ", " + L.T("макс.") + " " + l.Max + ")";
+            return t;
+        }
+
+        void CopyRow(int i)
+        {
+            var t = RowText(i);
+            if (t == null) return;
+            try { Clipboard.SetText(t); } catch { return; }
+            copiedRow = i; copiedTimer.Stop(); copiedTimer.Start(); Invalidate();
+        }
+
+        public void CopyAll()
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < Lines.Count; i++)
+            {
+                if (Lines[i].Header) { if (sb.Length > 0) sb.AppendLine(); sb.AppendLine(Lines[i].Name); continue; }
+                var l = Lines[i];
+                sb.Append(l.Name).Append('	').Append(l.Value);
+                if (!string.IsNullOrEmpty(l.Min) || !string.IsNullOrEmpty(l.Max)) sb.Append('	').Append(l.Min).Append('	').Append(l.Max);
+                sb.AppendLine();
+            }
+            if (sb.Length == 0) return;
+            try { Clipboard.SetText(sb.ToString()); } catch { }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); int r = RowAt(e.Y); if (r != hoverRow) { hoverRow = r; Invalidate(); } }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (hoverRow != -1 && (ContextMenuStrip == null || !ContextMenuStrip.Visible)) { hoverRow = -1; Invalidate(); } }
+        protected override void OnMouseClick(MouseEventArgs e) { base.OnMouseClick(e); if (e.Button == MouseButtons.Left) CopyRow(RowAt(e.Y)); }
         public int HeightFor(int width) { return RowH * (Lines.Count + 1) + Theme.Dp(4); }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -39,9 +94,19 @@ namespace FoxideDisk
             };
             row(0, L.T("Датчик"), L.T("Значение"), L.T("Мин."), L.T("Макс."), Theme.Small, P.Muted, P.Muted);
             using (var pen = new Pen(P.Border)) g.DrawLine(pen, 0, rh - 1, w, rh - 1);
-            int yy = rh;
+            int yy = rh, idx = 0;
             foreach (var l in Lines)
             {
+                if (!l.Header && (idx == hoverRow || idx == copiedRow))
+                    using (var b = new SolidBrush(Theme.Mix(P.Surface, P.Accent, idx == copiedRow ? .16f : .07f))) g.FillRectangle(b, 0, yy + 1, w, rh - 2);
+                if (idx == copiedRow)
+                {
+                    DrawT(g, l.Name, Theme.Body, new Rectangle(Theme.Dp(4), yy, cols[0].Width - Theme.Dp(8), rh), P.Text, LeftMid);
+                    DrawT(g, L.T("Скопировано"), Theme.Bold, new Rectangle(cols[1].X, yy, w - cols[1].X - Theme.Dp(4), rh), P.Accent, RightMid);
+                    yy += rh; idx++;
+                    continue;
+                }
+                idx++;
                 if (l.Header)
                 {
                     using (var b = new SolidBrush(Theme.Mix(P.Surface, P.Text, .04f))) g.FillRectangle(b, 0, yy + 2, w, rh - 4);
@@ -68,10 +133,13 @@ namespace FoxideDisk
             string openKey = "+sensors." + key;
             var s = new Stack { Card = true, Pad = 18, Gap = 10 };
             var h = new CardHeader(L.T("Все датчики")) { Collapsed = !Settings.CollapsedCards.Contains(openKey) && !Demo.OpenSensors };
-            var sub = new TextBlock(L.T("Полный список значений с минимумом и максимумом за время работы программы"), TStyle.Muted);
+            var sub = new TextBlock(L.T("Полный список значений с минимумом и максимумом за время работы программы. Щелчок по строке копирует её вместе с названием датчика, правая кнопка — меню."), TStyle.Muted);
             var table = new SensorTable();
-            s.Controls.Add(h); s.Controls.Add(sub); s.Controls.Add(table);
-            sub.Visible = table.Visible = !h.Collapsed;
+            var copyAll = new FlatButton(L.T("Копировать всю таблицу"), BtnKind.Secondary, "");
+            copyAll.Click += (o, e) => { table.CopyAll(); Telemetry.Count("action.sensors_copy"); };
+            var copyRow = new Row { MinHeight = 38 }.Add(copyAll, 250).Add(new Panel(), -1);
+            s.Controls.Add(h); s.Controls.Add(sub); s.Controls.Add(table); s.Controls.Add(copyRow);
+            sub.Visible = table.Visible = copyRow.Visible = !h.Collapsed;
             Action refresh = () =>
             {
                 List<SensorRow> rows;
@@ -89,9 +157,9 @@ namespace FoxideDisk
                         if (!sensorMinMax.TryGetValue(mk, out mm)) sensorMinMax[mk] = mm = new[] { v, v };
                         mm[0] = Math.Min(mm[0], v); mm[1] = Math.Max(mm[1], v);
                         string u = string.IsNullOrEmpty(r.Unit) ? "" : " " + r.Unit;
-                        lines.Add(new SensorTable.Line { Name = r.Name, Value = v.ToString(r.Format) + u, Min = mm[0].ToString(r.Format) + u, Max = mm[1].ToString(r.Format) + u });
+                        lines.Add(new SensorTable.Line { Group = r.Group, Name = r.Name, Value = v.ToString(r.Format) + u, Min = mm[0].ToString(r.Format) + u, Max = mm[1].ToString(r.Format) + u });
                     }
-                    else lines.Add(new SensorTable.Line { Name = r.Name, Value = r.Text ?? "—", Min = "", Max = "" });
+                    else lines.Add(new SensorTable.Line { Group = r.Group, Name = r.Name, Value = r.Text ?? "—", Min = "", Max = "" });
                 }
                 if (lines.Count == 0) lines.Add(new SensorTable.Line { Name = L.T("Нет данных"), Value = "", Min = "", Max = "" });
                 bool grow = lines.Count != table.Lines.Count;
@@ -104,7 +172,7 @@ namespace FoxideDisk
                 h.Collapsed = !h.Collapsed;
                 if (h.Collapsed) Settings.CollapsedCards.Remove(openKey); else Settings.CollapsedCards.Add(openKey);
                 Settings.Save();
-                sub.Visible = table.Visible = !h.Collapsed;
+                sub.Visible = table.Visible = copyRow.Visible = !h.Collapsed;
                 if (!h.Collapsed) refresh();
                 page.PerformLayout(); page.Invalidate(true);
             };

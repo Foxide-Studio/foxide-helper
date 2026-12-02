@@ -20,7 +20,7 @@ namespace FoxideDisk
         Row tabsRow;
         FlatButton btnRefresh, btnCollapse;
         TextBlock sectionsLabel, adminLabel, systemLabel;
-        static readonly string[] SystemSections = { "home", "settings", "ram", "cpu", "gpu", "battery", "cooling" };
+        static readonly string[] SystemSections = { "home", "settings", "ram", "cpu", "gpu", "battery", "cooling", "accessories" };
         bool DiskSection { get { return Array.IndexOf(SystemSections, section) < 0; } }
         readonly ToolTip tip = new ToolTip();
 
@@ -101,6 +101,7 @@ namespace FoxideDisk
             header.Controls.Add(hSub);
             header.Controls.Add(new Panel { Height = Theme.Dp(6) });
             header.Controls.Add(tabsRow);
+            header.Controls.Add(BuildAccRow());
             headerPanel.Padding = new Padding(Theme.Dp(24), 0, Theme.Dp(24), 0);
             headerPanel.Controls.Add(header);
             content.Controls.Add(page);
@@ -150,8 +151,8 @@ namespace FoxideDisk
             navStack.Controls.Add(bRam);
             AddSysNav("cpu", L.T("Процессор"), "\uE950");
             AddSysNav("gpu", L.T("Видеокарта"), "\uE7F4");
-            if (BatteryService.HasBattery) AddSysNav("battery", L.T("Аккумулятор"), "\uEBA7");
             AddSysNav("cooling", L.T("Охлаждение"), "\uE9CA");
+            AddSysNav("accessories", L.T("Аксессуары"), "\uE7FC");
             navBottom = new Stack { Dock = DockStyle.Bottom, Pad = 10, Gap = 6, Bg = () => Theme.P.Sidebar };
             bPatreon = new FlatButton(L.T("Поддержать на Patreon"), BtnKind.Nav, "");
             bPatreon.Click += (s, e) => { Telemetry.Count("action.patreon_sidebar"); OpenUrl(PatreonUrl); };
@@ -726,6 +727,14 @@ namespace FoxideDisk
         public void SelectSection(string id, bool rebuild = true)
         {
             if (busy) return;
+            using (Freeze()) SelectSectionCore(id, rebuild);
+        }
+
+        void SelectSectionCore(string id, bool rebuild)
+        {
+            // the battery and the input-device checks are tabs of "Accessories"
+            if (Array.IndexOf(AccIds, id) >= 0) { accTab = id; id = "accessories"; }
+            accRow.Visible = id == "accessories";
             if (started) Telemetry.Count("section." + id);
             section = id;
             foreach (var kv in nav) kv.Value.Selected = kv.Key == id;
@@ -750,12 +759,10 @@ namespace FoxideDisk
                 BuildHome();
                 return;
             }
-            if (id == "battery")
+            if (id == "accessories")
             {
-                hTitle.Text = L.T("Аккумулятор");
-                hSub.Text = L.T("Здоровье, износ и проверка разрядом");
-                UpdateHeaderHeight();
-                BuildBattery();
+                hTitle.Text = L.T("Аксессуары");
+                BuildAccessories();
                 return;
             }
             if (id == "cooling")
@@ -796,8 +803,11 @@ namespace FoxideDisk
             if (busy) return;
             if (started && tab != i) Telemetry.Count("tab." + TabIds[Math.Max(0, Math.Min(TabIds.Length - 1, i))]);
             tab = i;
-            for (int k = 0; k < tabs.Count; k++) tabs[k].Selected = k == i;
-            BuildPage();
+            using (Freeze())
+            {
+                for (int k = 0; k < tabs.Count; k++) tabs[k].Selected = k == i;
+                BuildPage();
+            }
         }
 
         void BuildList()
@@ -928,6 +938,7 @@ namespace FoxideDisk
         // ---------------------------------------------------------------- Overview
         void BuildOverview(DiskInfo d)
         {
+            bool issues = AddDiskIssues(d);   // MainForm.DiskIssues.cs
             if (d.VolumesSize > 0)
             {
                 var usage = FoldCard("overview.usage", L.T("Занятое пространство"),
@@ -938,7 +949,7 @@ namespace FoxideDisk
                 usage.Controls.Add(uv);
                 page.Controls.Add(usage);
             }
-            else if (d.Partitions.Count == 0 || d.Partitions.All(p => p.IsService))
+            else if (!issues && (d.Partitions.Count == 0 || d.Partitions.All(p => p.IsService)))
                 page.Controls.Add(new Banner(BannerKind.Info, L.T("На диске нет томов с файловой системой"),
                     L.T("Занятое место показать нельзя. Создайте раздел на вкладке «Очистка».")));
 
@@ -1651,6 +1662,15 @@ namespace FoxideDisk
 
         string gpuInfoName;
 
+        /// <summary>Confirmation with the load warning before a CPU / GPU stress test.</summary>
+        bool StressWarning(string kind)
+        {
+            string text = kind == "cpu"
+                ? L.F("Стресс-тест сильно нагревает процессор и разряжает батарею ноутбука. Следите за температурой: тест остановится сам при {0} °C. Ошибки вычислений означают нестабильность: перегрев, слишком сильный разгон или нехватку питания.", CpuTempLimit)
+                : L.F("Стресс-тест сильно нагревает видеокарту и разряжает батарею ноутбука. Следите за температурой: тест остановится сам при {0} °C. Артефакты и сбросы драйвера означают нестабильность видеокарты или блока питания.", GpuTempLimit);
+            return FxMessage.ConfirmWarning(this, L.T("Максимальная нагрузка"), text, L.T("Запустить тест"));
+        }
+
         void BuildStress(string kind)
         {
             BeginPage();
@@ -1672,7 +1692,8 @@ namespace FoxideDisk
                 })));
             }
 
-            page.Controls.Add(new Banner(BannerKind.Warning, L.T("Максимальная нагрузка"), kind == "cpu"
+            // the load warning is shown in the confirmation before the test starts (StressWarning), not on the page
+            if (false) page.Controls.Add(new Banner(BannerKind.Warning, L.T("Максимальная нагрузка"), kind == "cpu"
                 ? L.F("Стресс-тест сильно нагревает процессор и разряжает батарею ноутбука. Следите за температурой: тест остановится сам при {0} °C. Ошибки вычислений означают нестабильность: перегрев, слишком сильный разгон или нехватку питания.", CpuTempLimit)
                 : L.F("Стресс-тест сильно нагревает видеокарту и разряжает батарею ноутбука. Следите за температурой: тест остановится сам при {0} °C. Артефакты и сбросы драйвера означают нестабильность видеокарты или блока питания.", GpuTempLimit)));
 
@@ -1803,6 +1824,7 @@ namespace FoxideDisk
             start.Click += (o, e) =>
             {
                 if (run != null) return;
+                if (!StressWarning("cpu")) return;
                 limit = durs[cDur.SelectedIndex];
                 chart.Points.Clear();
                 Telemetry.Count("action.cpu_stress");
@@ -1923,6 +1945,7 @@ namespace FoxideDisk
             start.Click += (o, e) =>
             {
                 if (running) return;
+                if (!StressWarning("gpu")) return;
                 limit = durs[cDur.SelectedIndex];
                 chart.Points.Clear();
                 running = true;
@@ -2178,6 +2201,7 @@ namespace FoxideDisk
         {
             if (busy || loading) return;
             if (action == "open") { OpenVolume(p.Letter); return; }
+            if (action == "create") { CreateInGap(d, p); return; }   // unallocated row, MainForm.DiskIssues.cs
 
             string name = (p.Letter != '\0' ? p.Letter + ": " : "") +
                           (p.Label.Length > 0 ? "«" + p.Label + "» " : "") + "(" + (p.FileSystem.Length > 0 ? p.FileSystem + ", " : "") + p.Type + ", " +
@@ -2286,17 +2310,18 @@ namespace FoxideDisk
                 SetTheme(Settings.ThemeMode);
             };
             look.Controls.Add(FormRow(L.T("Тема"), cTheme));
-            var cLang = new ThemedCombo("English", "Русский");
-            cLang.SelectedIndex = Settings.Language == "ru" ? 1 : 0;
+            var cLang = new ThemedCombo(L.Names);
+            cLang.SelectedIndex = Math.Max(0, Array.IndexOf(L.Codes, Settings.Language));
             cLang.SelectedIndexChanged += (s, e) =>
             {
-                string want = cLang.SelectedIndex == 1 ? "ru" : "en";
+                string want = L.Codes[Math.Max(0, cLang.SelectedIndex)];
                 if (want == Settings.Language) return;
                 Settings.Language = want; Settings.Save();
-                if (FxMessage.Confirm(this, want == "ru" ? "Язык" : "Language",
-                        want == "ru" ? "Язык интерфейса изменится после перезапуска программы. Перезапустить сейчас?"
-                                     : "The interface language will change after the program restarts. Restart now?",
-                        want == "ru" ? "Перезапустить" : "Restart", false))
+                // asked in the language being switched to
+                string[] q = want == "ru" ? new[] { "Язык", "Язык интерфейса изменится после перезапуска программы. Перезапустить сейчас?", "Перезапустить" }
+                           : want == "sr-Latn" ? new[] { "Jezik", "Jezik interfejsa će se promeniti nakon ponovnog pokretanja programa. Pokrenuti ponovo sada?", "Pokreni ponovo" }
+                           : new[] { "Language", "The interface language will change after the program restarts. Restart now?", "Restart" };
+                if (FxMessage.Confirm(this, q[0], q[1], q[2], false))
                     RestartApp();
             };
             look.Controls.Add(FormRow(L.T("Язык / Language"), cLang));
@@ -2476,6 +2501,7 @@ namespace FoxideDisk
         public void ForTest(string sectionId, int tabIndex)
         {
             if (sectionId == "picker") { SelectSection("home"); return; }
+            if (sectionId == "combo") { SelectSection("settings"); return; }
             if (sectionId != null) SelectSection(sectionId);
             if (tabIndex >= 0 && Array.IndexOf(SystemSections, sectionId) < 0) SelectTab(tabIndex);
         }

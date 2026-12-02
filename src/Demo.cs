@@ -23,7 +23,7 @@ namespace FoxideDisk
 
         public static void PrepareSettings()
         {
-            L.Lang = Lang == "ru" ? "ru" : "en";
+            L.Lang = L.Normalize(Lang); Settings.Language = L.Lang;
             var en = System.Globalization.CultureInfo.GetCultureInfo("en-US");
             System.Threading.Thread.CurrentThread.CurrentCulture = en;
             System.Globalization.CultureInfo.DefaultThreadCurrentCulture = en;

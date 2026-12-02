@@ -12,8 +12,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Disk, memory and CPU/GPU toolkit for Windows")]
 [assembly: AssemblyCompany("Foxide Studio")]
 [assembly: AssemblyCopyright("© 2026 Foxide Studio")]
-[assembly: AssemblyVersion("1.2.4.0")]
-[assembly: AssemblyFileVersion("1.2.4.0")]
+[assembly: AssemblyVersion("1.3.5.0")]
+[assembly: AssemblyFileVersion("1.3.5.0")]
 
 namespace FoxideDisk
 {
@@ -61,7 +61,7 @@ namespace FoxideDisk
             Theme.Init(scale);
             Settings.Load();
             L.Lang = Settings.Language;
-            if (Demo.Lang == "ru" || Demo.Lang == "en") L.Lang = Demo.Lang;
+            if (Demo.Lang != null) L.Lang = L.Normalize(Demo.Lang);
             if (Demo.On) Demo.PrepareSettings();
             Theme.Set(Settings.ThemeMode);
 
@@ -171,6 +171,7 @@ namespace FoxideDisk
                     t.Stop();
                     Application.DoEvents();
                     if (section == "picker") { f.ShotPicker(args[1]); f.Close(); return; }
+                    if (section == "combo") { f.ShotCombo(args[1]); f.Close(); return; }
                     if (Demo.On)
                     {
                         if (Demo.ScrollY > 0) { f.ScrollPage(Demo.ScrollY); Application.DoEvents(); }

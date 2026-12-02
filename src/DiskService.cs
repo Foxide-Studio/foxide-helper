@@ -21,6 +21,10 @@ namespace FoxideDisk
         public bool IsService;
         public bool IsSystem, IsBoot;
         public string VolumePath;      // \\?\Volume{guid}\ if the partition has a volume
+        public string GptType = "";    // raw GPT type GUID ("" on MBR disks)
+        public int MbrType;            // raw MBR type byte (0 on GPT disks)
+        public bool Locked;            // BitLocker volume that is locked (no file system visible until unlocked)
+        public bool IsGap;             // pseudo-row: unallocated space (DiskIssues.Layout), not a real partition
     }
 
     public class Reliability
@@ -35,6 +39,7 @@ namespace FoxideDisk
         public int Number;
         public string Model = "", Serial = "", Firmware = "", UniqueId = "", Location = "";
         public ulong Size;
+        public ulong LargestFree;       // MSFT_Disk.LargestFreeExtent (0 when unknown / not initialized)
         public int BusType, MediaType, PartitionStyle, HealthStatus = 5;
         public uint SpindleSpeed;
         public uint LogicalSector, PhysicalSector;
@@ -87,8 +92,10 @@ namespace FoxideDisk
         }
         public string StyleName
         {
-            get { return PartitionStyle == 1 ? "MBR" : PartitionStyle == 2 ? "GPT" : PartitionStyle == 3 ? L.T("Не инициализирован (RAW)") : L.T("Неизвестно"); }
+            // MSFT_Disk.PartitionStyle: 0 = Unknown (RAW, not initialized), 1 = MBR, 2 = GPT
+            get { return PartitionStyle == 1 ? "MBR" : PartitionStyle == 2 ? "GPT" : Size > 0 ? L.T("Не инициализирован (RAW)") : L.T("Неизвестно"); }
         }
+        public bool IsRaw { get { return PartitionStyle != 1 && PartitionStyle != 2 && Size > 0; } }
         public string Signature { get { return UniqueId + "|" + Size + "|" + Serial; } }
     }
 
@@ -143,6 +150,7 @@ namespace FoxideDisk
                 if (path.Length > 0) vols[path] = v;
             }
 
+            var locked = LoadLockedVolumes();
             var parts = new Dictionary<int, List<PartInfo>>();
             foreach (var p in Query(scope, "SELECT * FROM MSFT_Partition"))
             {
@@ -158,12 +166,15 @@ namespace FoxideDisk
                 string gpt = Str(p, "GptType");
                 int mbr = Int(p, "MbrType");
                 pi.Type = PartType(gpt, mbr, out pi.IsService);
+                pi.GptType = gpt.Trim('{', '}').ToLowerInvariant();
+                pi.MbrType = mbr;
 
                 var paths = Raw(p, "AccessPaths") as string[];
                 if (paths != null)
                 {
                     foreach (var ap in paths)
                         if (ap.StartsWith(@"\\?\Volume", StringComparison.OrdinalIgnoreCase)) { pi.VolumePath = ap; break; }
+                    if (pi.VolumePath != null && locked.Contains(pi.VolumePath)) pi.Locked = true;
                     foreach (var ap in paths)
                     {
                         ManagementObject v;
@@ -198,6 +209,7 @@ namespace FoxideDisk
                     UniqueId = Str(d, "UniqueId"),
                     Location = Str(d, "Location"),
                     Size = ULng(d, "Size"),
+                    LargestFree = ULng(d, "LargestFreeExtent"),
                     BusType = Int(d, "BusType"),
                     PartitionStyle = Int(d, "PartitionStyle"),
                     HealthStatus = Int(d, "HealthStatus", 5),
@@ -269,6 +281,38 @@ namespace FoxideDisk
             }
             catch { }
             return null;
+        }
+
+        /// <summary>False when the BitLocker state could not be read (no admin rights): a volume without a file system
+        /// may then be a locked BitLocker volume, so DiskIssues does not offer to format it.</summary>
+        public static bool BitLockerKnown;
+
+        /// <summary>Volume paths (\\?\Volume{guid}\) of BitLocker volumes that are locked right now.
+        /// One query: ProtectionStatus 2 ("unknown") is what a locked volume reports; GetLockStatus confirms only those (rare).
+        /// Needs admin rights; returns an empty set otherwise.</summary>
+        static HashSet<string> LoadLockedVolumes()
+        {
+            var res = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            BitLockerKnown = false;
+            try
+            {
+                var scope = new ManagementScope(@"\\.\root\CIMV2\Security\MicrosoftVolumeEncryption");
+                scope.Connect();
+                var found = Query(scope, "SELECT DeviceID, ProtectionStatus FROM Win32_EncryptableVolume WHERE ProtectionStatus = 2").ToList();
+                BitLockerKnown = true;
+                foreach (var v in found)
+                {
+                    try
+                    {
+                        var outP = v.InvokeMethod("GetLockStatus", null, null);
+                        if (outP != null && Convert.ToInt32(outP["LockStatus"], CultureInfo.InvariantCulture) == 1)
+                            res.Add(Str(v, "DeviceID"));
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return res;
         }
 
         static Dictionary<int, bool> LoadPredictFailure()
