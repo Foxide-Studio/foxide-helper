@@ -33,6 +33,7 @@ namespace FoxideDisk
         public static int Launches = 0;              // launches since the last report
         public static bool TraySensors = true;       // tray menu: CPU / GPU / RAM temperatures
         public static bool TrayBattery = true;       // tray menu: battery charge and health
+        public static string FanCurves = "";         // fan modes and curves: key#mode#pct#src#min#t:p,t:p;…
         public static string HomeSensors = "";        // Home → "My sensors": page|group|name;;page|group|name
         public static bool PawnOfferOff = false;     // "don't offer" on the driver install card
         public static bool UsePawnIo = true;         // use the PawnIO driver for CPU / board / memory sensors when it is installed
@@ -146,6 +147,7 @@ namespace FoxideDisk
                 TrayBattery = Bool(d, "TrayBattery", TrayBattery);
                 UsePawnIo = Bool(d, "UsePawnIo", UsePawnIo);
                 PawnOfferOff = Bool(d, "PawnOfferOff", PawnOfferOff);
+                FanCurves = Str(d, "FanCurves", "");
                 HomeSensors = Str(d, "HomeSensors", "");
                 SkipVersion = Str(d, "SkipVersion", "");
                 CollapsedCards.Clear();
@@ -190,6 +192,7 @@ namespace FoxideDisk
                 sb.AppendLine("TrayBattery=" + TrayBattery);
                 sb.AppendLine("UsePawnIo=" + UsePawnIo);
                 sb.AppendLine("PawnOfferOff=" + PawnOfferOff);
+                sb.AppendLine("FanCurves=" + FanCurves);
                 sb.AppendLine("HomeSensors=" + HomeSensors);
                 sb.AppendLine("SkipVersion=" + SkipVersion);
                 sb.AppendLine("CollapsedCards=" + string.Join(",", CollapsedCards));

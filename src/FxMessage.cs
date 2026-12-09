@@ -1,67 +1,92 @@
 using System;
-using System.Drawing;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Input;
+using FoxideDisk.Ui;
+using WC = System.Windows.Controls;
+using DR = FoxideDisk.Ui.DialogResult;
 
 namespace FoxideDisk
 {
-    /// <summary>Message box drawn in the app's theme (replacement for MessageBox.Show).</summary>
-    public class FxMessage : Form
+    /// <summary>Dialog in the style of the Windows 11 ContentDialog: content on a layer, buttons below on the window background.</summary>
+    public class Dlg : FluentWindow
     {
-        readonly FlatButton primary;
+        public readonly WC.StackPanel Body = new WC.StackPanel();
+        public readonly WC.StackPanel Footer = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        public DR Result = DR.Cancel;
 
-        FxMessage(string caption, string text, BannerKind kind, string okText, string cancelText, bool danger, string glyph)
+        public Dlg(Window owner, string title, double width)
         {
-            Text = caption;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = false;
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            AutoScaleMode = AutoScaleMode.None;
-            KeyPreview = true;
-            Font = Theme.Body;
+            Title = title; Width = width; SizeToContent = SizeToContent.Height;
+            ResizeMode = ResizeMode.NoResize; ShowInTaskbar = owner == null || !owner.IsVisible;
+            if (owner != null && owner.IsVisible) { Owner = owner; WindowStartupLocation = WindowStartupLocation.CenterOwner; }
+            else WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            var root = new WC.Grid();
+            root.RowDefinitions.Add(new WC.RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new WC.RowDefinition { Height = GridLength.Auto });
+            var box = new WC.Border { Child = Body, Padding = new Thickness(24, 20, 24, 24), BorderThickness = new Thickness(0, 0, 0, 1) };
+            box.SetResourceReference(WC.Border.BackgroundProperty, "B.Layer");
+            box.SetResourceReference(WC.Border.BorderBrushProperty, "B.CardStroke");
+            Footer.Margin = new Thickness(24, 18, 24, 20);
+            WC.Grid.SetRow(Footer, 1);
+            root.Children.Add(box); root.Children.Add(Footer);
+            Content = root;
+        }
 
-            var root = new Stack { Pad = 20, Gap = 16, Dock = DockStyle.Fill, Bg = () => Theme.P.Back };
-            root.Controls.Add(new Banner(kind, caption, text, glyph));
+        public WC.Button AddButton(string text, string style, Action click)
+        {
+            var b = new WC.Button { Content = text, MinWidth = 120, Margin = new Thickness(Footer.Children.Count > 0 ? 8 : 0, 0, 0, 0) };
+            if (style != null) b.Style = Fluent.St(style);
+            if (click != null) b.Click += (s, e) => click();
+            Footer.Children.Add(b);
+            return b;
+        }
 
-            var row = new Row { MinHeight = 38 };
-            row.Add(new Panel(), -1);
-            if (cancelText != null)
+        public DR Run()
+        {
+            try { ShowDialog(); } catch (InvalidOperationException) { }
+            return Result;
+        }
+
+        public void Close(DR r) { Result = r; try { DialogResult = r == DR.OK || r == DR.Yes; } catch { Close(); } }
+    }
+
+    /// <summary>Message boxes and small questions in the Fluent style (replacement for MessageBox.Show).</summary>
+    public static class FxMessage
+    {
+        static Window Owner(object owner)
+        {
+            var w = owner as Window;
+            if (w == null && Application.Current != null) w = Application.Current.MainWindow;
+            return w != null && w.IsVisible ? w : null;
+        }
+
+        static FrameworkElement Head(BannerKind kind, string title)
+        {
+            var g = new WC.DockPanel { LastChildFill = true };
+            if (kind != BannerKind.Info)
             {
-                var cancel = new FlatButton(cancelText, BtnKind.Secondary);
-                cancel.Click += (s, e) => DialogResult = DialogResult.Cancel;
-                row.Add(cancel, Math.Max(110, (int)(cancel.PreferredWidth() / Theme.Scale)));
+                string glyph = kind == BannerKind.Success ? "" : kind == BannerKind.Warning ? "" : "";
+                string brush = kind == BannerKind.Success ? "B.Ok" : kind == BannerKind.Warning ? "B.Warn" : "B.Bad";
+                var ic = U.Icon(glyph, 20, brush);
+                ic.Margin = new Thickness(0, 2, 12, 0); ic.VerticalAlignment = VerticalAlignment.Top;
+                WC.DockPanel.SetDock(ic, WC.Dock.Left);
+                g.Children.Add(ic);
             }
-            primary = new FlatButton(okText, danger ? BtnKind.Danger : BtnKind.Primary);
-            primary.Click += (s, e) => DialogResult = DialogResult.OK;
-            row.Add(primary, Math.Max(110, (int)(primary.PreferredWidth() / Theme.Scale)));
-            root.Controls.Add(row);
-            Controls.Add(root);
-
-            int w = Theme.Dp(text != null && text.Length > 160 ? 560 : 460);
-            ClientSize = new Size(w, root.HeightFor(w));
+            var t = U.Text(title, 20, "B.Text", true);
+            t.FontFamily = Fluent.Display;
+            g.Children.Add(t);
+            return g;
         }
 
-        /// <summary>Diagnostics (--shot msg): builds a sample dialog without showing it modally.</summary>
-        internal static Form Sample()
+        static Dlg Make(object owner, string caption, string text, BannerKind kind, double width = 0)
         {
-            return new FxMessage(L.T("Безопасное извлечение"), L.F("«{0}» можно отключить от компьютера.", "ST500LM0 12 HN-M500MBB"), BannerKind.Success, "OK", null, false, null);
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            Theme.Apply(this);
-            Theme.ApplyTitleBar(this);
-        }
-
-        protected override void OnShown(EventArgs e) { base.OnShown(e); primary.Focus(); }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Escape) DialogResult = DialogResult.Cancel;
-            else if (e.KeyCode == Keys.Enter) DialogResult = DialogResult.OK;
+            var d = new Dlg(Owner(owner), caption, width > 0 ? width : (text != null && text.Length > 220 ? 560 : 460));
+            d.Body.Children.Add(Head(kind, caption));
+            if (!string.IsNullOrEmpty(text)) d.Body.Children.Add(U.M(U.Text(text, 14, "B.Text"), 0, 12, 0, 0));
+            return d;
         }
 
         static BannerKind Kind(MessageBoxIcon icon)
@@ -75,79 +100,122 @@ namespace FoxideDisk
             }
         }
 
-        static DialogResult Run(IWin32Window owner, FxMessage f)
-        {
-            using (f)
-            {
-                if (owner == null) f.StartPosition = FormStartPosition.CenterScreen;
-                return owner != null ? f.ShowDialog(owner) : f.ShowDialog();
-            }
-        }
-
         /// <summary>Same shape as MessageBox.Show. OK → OK; OKCancel / YesNo → OK|Cancel / Yes|No.</summary>
-        public static DialogResult Show(IWin32Window owner, string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon)
+        public static DR Show(object owner, string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon)
         {
-            bool two = buttons == MessageBoxButtons.OKCancel || buttons == MessageBoxButtons.YesNo;
-            bool yesNo = buttons == MessageBoxButtons.YesNo;
-            var r = Run(owner, new FxMessage(caption, text, Kind(icon), yesNo ? L.T("Да") : "OK", two ? (yesNo ? L.T("Нет") : L.T("Отмена")) : null, false, null));
-            if (yesNo) return r == DialogResult.OK ? DialogResult.Yes : DialogResult.No;
-            return r;
+            var d = Make(owner, caption, text, Kind(icon));
+            bool two = buttons == MessageBoxButtons.OKCancel || buttons == MessageBoxButtons.YesNo || buttons == MessageBoxButtons.YesNoCancel;
+            bool yesNo = buttons == MessageBoxButtons.YesNo || buttons == MessageBoxButtons.YesNoCancel;
+            var ok = d.AddButton(yesNo ? L.T("Да") : "OK", "Accent", () => d.Close(yesNo ? DR.Yes : DR.OK));
+            ok.IsDefault = true;
+            if (two) d.AddButton(yesNo ? L.T("Нет") : L.T("Отмена"), null, () => d.Close(yesNo ? DR.No : DR.Cancel)).IsCancel = true;
+            else ok.IsCancel = true;
+            d.Result = yesNo ? DR.No : two ? DR.Cancel : DR.OK;
+            return d.Run();
         }
 
-        public static DialogResult Show(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon)
+        public static DR Show(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon) { return Show(null, text, caption, buttons, icon); }
+
+        static bool Ask(object owner, string caption, string text, BannerKind kind, string okText, bool danger, Action<Dlg> extra = null)
         {
-            return Show(null, text, caption, buttons, icon);
+            var d = Make(owner, caption, text, kind);
+            if (extra != null) extra(d);
+            var ok = d.AddButton(okText, danger ? "Danger" : "Accent", () => d.Close(DR.OK));
+            ok.IsDefault = true;
+            d.AddButton(L.T("Отмена"), null, () => d.Close(DR.Cancel)).IsCancel = true;
+            d.Loaded += (s, e) => ok.Focus();
+            return d.Run() == DR.OK;
+        }
+
+        /// <summary>Confirmation with a warning — e.g. before a stress test.</summary>
+        public static bool ConfirmWarning(object owner, string caption, string text, string okText) { return Ask(owner, caption, text, BannerKind.Warning, okText, false); }
+
+        /// <summary>Two-button confirmation; returns true when the user accepts.</summary>
+        public static bool Confirm(object owner, string caption, string text, string okText, bool danger)
+        {
+            return Ask(owner, caption, text, danger ? BannerKind.Danger : BannerKind.Info, okText, danger);
+        }
+
+        static FrameworkElement FormRow(string label, FrameworkElement ctl, double labelW)
+        {
+            var g = new WC.Grid { Margin = new Thickness(0, 16, 0, 0) };
+            g.ColumnDefinitions.Add(new WC.ColumnDefinition { Width = new GridLength(labelW) });
+            g.ColumnDefinitions.Add(new WC.ColumnDefinition());
+            var t = U.Text(label, 14, "B.Text", false, false); t.VerticalAlignment = VerticalAlignment.Center;
+            g.Children.Add(t);
+            WC.Grid.SetColumn(ctl, 1); g.Children.Add(ctl);
+            return g;
         }
 
         /// <summary>Asks for a drive letter. Returns false on cancel; letter '\0' = remove the letter.</summary>
-        public static bool AskLetter(IWin32Window owner, PartInfo p, out char letter)
+        public static bool AskLetter(object owner, PartInfo p, out char letter)
         {
             letter = p.Letter;
             var free = VolumeOps.FreeLetters(p.Letter);
-            var items = new System.Collections.Generic.List<string> { L.T("Без буквы (скрыть том)") };
+            var items = new List<string> { L.T("Без буквы (скрыть том)") };
             items.AddRange(free.Select(c => c + ":" + (c == p.Letter ? L.T("  (текущая)") : "")));
             var combo = new ThemedCombo(items.ToArray());
             int cur = p.Letter == '\0' ? 0 : free.IndexOf(char.ToUpperInvariant(p.Letter)) + 1;
             combo.SelectedIndex = Math.Max(0, cur);
-
             string name = (p.Letter != '\0' ? p.Letter + ": " : "") + (p.Label.Length > 0 ? p.Label : p.Type) + ", " + DiskService.FormatSize(p.Size);
-            var f = new FxMessage(L.T("Изменить букву тома"), name + "\n" + L.T("Программы, которые ссылаются на старую букву, могут перестать находить свои файлы."),
-                BannerKind.Info, L.T("Применить"), L.T("Отмена"), false, "");
-            var root = (Stack)f.Controls[0];
-            root.Controls.Add(new Row { MinHeight = 36 }.Add(new TextBlock(L.T("Новая буква"), TStyle.Body) { Single = true }, 120).Add(combo, -1));
-            root.Controls.SetChildIndex(root.Controls[root.Controls.Count - 1], 1);
-            int w = f.ClientSize.Width;
-            f.ClientSize = new Size(w, root.HeightFor(w));
-            if (Run(owner, f) != DialogResult.OK) return false;
+            if (!Ask(owner, L.T("Изменить букву тома"), name + "\n" + L.T("Программы, которые ссылаются на старую букву, могут перестать находить свои файлы."),
+                BannerKind.Info, L.T("Применить"), false, d => d.Body.Children.Add(FormRow(L.T("Новая буква"), combo, 120)))) return false;
             letter = combo.SelectedIndex <= 0 ? '\0' : free[combo.SelectedIndex - 1];
             return letter != p.Letter;
         }
 
         /// <summary>Confirmation with a drop-down choice; returns the chosen index or -1 on cancel.</summary>
-        public static int AskChoice(IWin32Window owner, string caption, string text, string label, string[] items, int selected, string okText, bool danger)
+        public static int AskChoice(object owner, string caption, string text, string label, string[] items, int selected, string okText, bool danger)
         {
             var combo = new ThemedCombo(items);
             combo.SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, selected));
-            var f = new FxMessage(caption, text, danger ? BannerKind.Danger : BannerKind.Info, okText, L.T("Отмена"), danger, danger ? "" : null);
-            var root = (Stack)f.Controls[0];
-            root.Controls.Add(new Row { MinHeight = 36 }.Add(new TextBlock(label, TStyle.Body) { Single = true }, 150).Add(combo, -1));
-            root.Controls.SetChildIndex(root.Controls[root.Controls.Count - 1], 1);
-            int w = f.ClientSize.Width;
-            f.ClientSize = new Size(w, root.HeightFor(w));
-            return Run(owner, f) == DialogResult.OK ? combo.SelectedIndex : -1;
+            return Ask(owner, caption, text, danger ? BannerKind.Danger : BannerKind.Info, okText, danger, d => d.Body.Children.Add(FormRow(label, combo, 150)))
+                ? combo.SelectedIndex : -1;
         }
 
-        /// <summary>Two-button confirmation; returns true when the user accepts.</summary>
-        /// <summary>Confirmation with a warning (yellow) banner — e.g. before a stress test.</summary>
-        public static bool ConfirmWarning(IWin32Window owner, string caption, string text, string okText)
+        /// <summary>Diagnostics (--shot msg): a sample dialog.</summary>
+        internal static Dlg Sample()
         {
-            return Run(owner, new FxMessage(caption, text, BannerKind.Warning, okText, L.T("Отмена"), false, null)) == DialogResult.OK;
+            var d = Make(null, L.T("Безопасное извлечение"), L.F("«{0}» можно отключить от компьютера.", "ST500LM0 12 HN-M500MBB"), BannerKind.Success);
+            d.AddButton("OK", "Accent", () => d.Close(DR.OK));
+            return d;
         }
+    }
 
-        public static bool Confirm(IWin32Window owner, string caption, string text, string okText, bool danger)
+    /// <summary>"Type the disk number" confirmation before erasing.</summary>
+    public class ConfirmDialog : IDisposable
+    {
+        public readonly Dlg Dialog;
+        public ConfirmDialog(DiskInfo d, WipeOptions o) : this(null, d, o) { }
+        public ConfirmDialog(Window owner, DiskInfo d, WipeOptions o)
         {
-            return Run(owner, new FxMessage(caption, text, danger ? BannerKind.Danger : BannerKind.Info, okText, L.T("Отмена"), danger,
-                danger ? "" : null)) == DialogResult.OK;
+            string expected = d.Number.ToString(CultureInfo.InvariantCulture);
+            string parts = d.Partitions.Count == 0 ? L.T("разделов нет")
+                : string.Join(", ", d.Partitions.Select(p => (p.Letter != '\0' ? p.Letter + ": " : "") + p.Type + " " + DiskService.FormatSize(p.Size)));
+            string what = o.Describe();
+            if (o.ZeroFill) what += " " + L.T("Диск будет полностью перезаписан нулями — это может занять несколько часов.");
+            var dlg = new Dlg(owner, L.T("Подтверждение — Foxide Helper"), 560);
+            Dialog = dlg;
+            var head = new WC.DockPanel();
+            var ic = U.Icon("", 20, "B.Bad"); ic.Margin = new Thickness(0, 2, 12, 0); ic.VerticalAlignment = VerticalAlignment.Top;
+            WC.DockPanel.SetDock(ic, WC.Dock.Left); head.Children.Add(ic);
+            var t = U.Text(L.F("Стереть диск {0}?", d.Number), 20, "B.Text", true); t.FontFamily = Fluent.Display; head.Children.Add(t);
+            dlg.Body.Children.Add(head);
+            dlg.Body.Children.Add(U.M(U.Text(L.F("{0}, {1}.\nРазделы: {2}.\n\nВСЕ данные будут удалены без возможности восстановления. {3}", d.Model, DiskService.FormatSize(d.Size), parts, what)), 0, 12, 0, 0));
+            dlg.Body.Children.Add(U.M(U.Text(L.F("Для подтверждения введите номер диска: {0}", expected), 14, "B.Text", true), 0, 16, 0, 8));
+            var box = new Ui.TextBox { FontSize = 16 };
+            dlg.Body.Children.Add(box);
+            var ok = dlg.AddButton(L.T("Стереть диск"), "Danger", () => dlg.Close(DR.OK));
+            ok.IsEnabled = false; ok.IsDefault = true;
+            dlg.AddButton(L.T("Отмена"), null, () => dlg.Close(DR.Cancel)).IsCancel = true;
+            box.TextChanged += (s, e) => ok.IsEnabled = box.Text.Trim() == expected;
+            dlg.Loaded += (s, e) => Keyboard.Focus(box);
         }
+        public DR ShowDialog(Window owner)
+        {
+            if (owner != null && owner.IsVisible && Dialog.Owner == null) { Dialog.Owner = owner; Dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner; Dialog.ShowInTaskbar = false; }
+            return Dialog.Run();
+        }
+        public void Dispose() { }
     }
 }

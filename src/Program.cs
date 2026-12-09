@@ -1,19 +1,18 @@
-﻿using System;
-using System.Drawing;
-using System.Drawing.Imaging;
+using System;
 using System.IO;
 using System.Reflection;
 using System.Security.Principal;
 using System.Text;
-using System.Windows.Forms;
+using System.Windows;
+using FoxideDisk.Ui;
 
 [assembly: AssemblyTitle("Foxide Helper")]
 [assembly: AssemblyProduct("Foxide Helper")]
 [assembly: AssemblyDescription("Disk, memory and CPU/GPU toolkit for Windows")]
 [assembly: AssemblyCompany("Foxide Studio")]
 [assembly: AssemblyCopyright("© 2026 Foxide Studio")]
-[assembly: AssemblyVersion("1.3.5.0")]
-[assembly: AssemblyFileVersion("1.3.5.0")]
+[assembly: AssemblyVersion("1.4.2.0")]
+[assembly: AssemblyFileVersion("1.4.2.0")]
 
 namespace FoxideDisk
 {
@@ -21,34 +20,27 @@ namespace FoxideDisk
     {
         public static bool IsAdmin;
 
+        public static readonly string Exe = Assembly.GetEntryAssembly().Location;
+        public static readonly string Dir = Path.GetDirectoryName(Exe);
+        static double dpiScale = 1;
+
         [STAThread]
         static int Main(string[] args)
         {
             try { IsAdmin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } catch { }
-
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-            Application.ThreadException += (s, e) =>
-            {
-                Telemetry.SaveCrash(e.Exception, "ui");
-                FxMessage.Show(L.T("Непредвиденная ошибка:") + "\n\n" + e.Exception.Message, "Foxide Helper", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            };
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Telemetry.SaveCrash(e.ExceptionObject as Exception, "fatal");
+            System.Windows.Forms.Application.EnableVisualStyles();   // tray menu, GPU test window
 
-            float scale = 1f;
-            using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f;
-            // screenshot demo (only together with --shot): invented hardware, English UI, 1.5x scale
-            if (args.Length >= 2 && args[0] == "--shot" && Array.IndexOf(args, "--demo") >= 0)
+            try { using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) dpiScale = g.DpiX / 96.0; } catch { }
+            bool shot = args.Length >= 2 && args[0] == "--shot";
+            // screenshot demo (only together with --shot): invented hardware, 2560×1440 at 1.5x scale
+            if (shot && Array.IndexOf(args, "--demo") >= 0)
             {
                 Demo.On = true;
-                Theme.FontScale = 1.5f / scale;
-                scale = 1.5f;
-                foreach (var a in args) if (a.StartsWith("--scroll=")) int.TryParse(a.Substring(9), out Demo.ScrollY);
-                args = Array.FindAll(args, a => a != "--demo" && !a.StartsWith("--scroll="));
+                args = Array.FindAll(args, a => a != "--demo");
             }
-            // --shot also accepts --scroll=N and --open-sensors (expand "All sensors") without --demo
-            if (args.Length >= 2 && args[0] == "--shot")
+            // --shot also accepts --scroll=N, --open-sensors (expand "All sensors") and --lang=xx
+            if (shot)
             {
                 foreach (var a in args)
                 {
@@ -57,17 +49,29 @@ namespace FoxideDisk
                     if (a.StartsWith("--lang=")) Demo.Lang = a.Substring(7);
                 }
                 args = Array.FindAll(args, a => !a.StartsWith("--scroll=") && a != "--open-sensors" && !a.StartsWith("--lang="));
+                Fluent.NoMica = true;
             }
-            Theme.Init(scale);
             Settings.Load();
             L.Lang = Settings.Language;
             if (Demo.Lang != null) L.Lang = L.Normalize(Demo.Lang);
             if (Demo.On) Demo.PrepareSettings();
-            Theme.Set(Settings.ThemeMode);
 
             if (args.Length >= 2 && (args[0] == "--dump" || args[0] == "--shot")) Telemetry.Off = true;
             if (args.Length >= 2 && args[0] == "--dump") return Dump(args[1]);
-            if (args.Length >= 2 && args[0] == "--shot") return Shot(args);
+
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Fluent.Init(app, Settings.ThemeMode == 2 ? "dark" : Settings.ThemeMode == 1 ? "light" : "system");
+            Theme.Init(1f);
+            Theme.Set(Settings.ThemeMode);
+            app.DispatcherUnhandledException += (s, e) =>
+            {
+                Telemetry.SaveCrash(e.Exception, "ui");
+                e.Handled = true;
+                if (shot) { Console.Error.WriteLine(e.Exception); app.Shutdown(3); return; }
+                try { FxMessage.Show(L.T("Непредвиденная ошибка:") + "\n\n" + e.Exception.Message, "Foxide Helper", MessageBoxButtons.OK, MessageBoxIcon.Error); } catch { }
+            };
+
+            if (shot) return Shot(app, args);
 
             // after an update or a restart: let the previous instance exit first, otherwise the single-instance check stops us
             int waitPid;
@@ -87,16 +91,19 @@ namespace FoxideDisk
                     return 0;
                 }
                 var form = new MainForm { StartHidden = Array.IndexOf(args, "--background") >= 0 };
+                app.MainWindow = form;
+                app.SessionEnding += (s, e) => form.SessionEnding();
                 var waiter = new System.Threading.Thread(() =>
                 {
                     while (true)
                     {
                         showEvent.WaitOne();
-                        try { form.BeginInvoke(new Action(form.ShowFromTray)); } catch { return; }
+                        try { form.Dispatcher.BeginInvoke(new Action(form.ShowFromTray)); } catch { return; }
                     }
                 }) { IsBackground = true };
                 waiter.Start();
-                Application.Run(form);
+                if (form.StartHidden) form.RunHidden(); else form.Show();
+                app.Run();
             }
             return 0;
         }
@@ -131,64 +138,71 @@ namespace FoxideDisk
             return 0;
         }
 
-        // Diagnostics: render the window to PNG.  --shot out.png <section> <tab> <theme 1|2> [disk#]
-        static int Shot(string[] args)
+        // Diagnostics: render the window to PNG.  --shot out.png <section> <tab> <theme 1|2> [disk#] [height] [wait ms]
+        static int Shot(Application app, string[] args)
         {
             string section = args.Length > 2 ? args[2] : "all";
             int tab = args.Length > 3 ? int.Parse(args[3]) : 0;
             if (args.Length > 4) Theme.Set(int.Parse(args[4]));
             int disk = args.Length > 5 ? int.Parse(args[5]) : -1;
             IsAdmin = true; // render-only: show admin-only pages
+            double scale = Demo.On ? 1.5 : dpiScale;
             if (section == "confirm" || section == "msg")
             {
-                var d = DiskService.Load().Find(x => x.Number == Math.Max(0, disk));
-                using (var dlg = section == "msg" ? FxMessage.Sample() : new ConfirmDialog(d, new WipeOptions()))
+                Dlg dlg;
+                if (section == "msg") dlg = FxMessage.Sample();
+                else
                 {
-                    dlg.StartPosition = FormStartPosition.Manual; dlg.Location = new Point(-20000, -20000); dlg.ShowInTaskbar = false;
-                    dlg.Show();
-                    Application.DoEvents();
-                    using (var bmp = new Bitmap(dlg.Width, dlg.Height))
-                    {
-                        dlg.DrawToBitmap(bmp, new Rectangle(0, 0, dlg.Width, dlg.Height));
-                        bmp.Save(args[1], ImageFormat.Png);
-                    }
+                    var list = Demo.On ? Demo.Disks() : DiskService.Load();
+                    dlg = new ConfirmDialog(list.Find(x => x.Number == Math.Max(0, disk)) ?? list[0], new WipeOptions()).Dialog;
                 }
+                dlg.WindowStartupLocation = WindowStartupLocation.Manual; dlg.Left = -20000; dlg.Top = -20000; dlg.ShowInTaskbar = false; dlg.ShowActivated = false;
+                dlg.Show();
+                var root = (FrameworkElement)dlg.Content;
+                root.UpdateLayout();
+                Demo.Save(root, root.ActualWidth, root.ActualHeight, scale, args[1]);
+                dlg.Close();
                 return 0;
             }
 
-            var f = new MainForm { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
-            if (Demo.On) Demo.Attach(f);
-            int h;
-            if (args.Length > 6 && int.TryParse(args[6], out h)) f.Height = h;
+            var f = new MainForm { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowInTaskbar = false, ShowActivated = false };
+            double w = Demo.On ? Demo.Width / scale : 1200, h = Demo.On ? Demo.Height / scale : 780;
+            int hh;
+            if (args.Length > 6 && int.TryParse(args[6], out hh)) h = hh;
+            f.Width = w; f.Height = h;
+            int code = 0;
             f.DisksLoaded += (s, e) =>
             {
                 int wait;
-                var t = new Timer { Interval = args.Length > 7 && int.TryParse(args[7], out wait) ? wait : 300 };
-                f.ForTest(section, tab);
-                if (disk >= 0) f.SelectDiskNumber(disk);
+                var t = new UiTimer { Interval = args.Length > 7 && int.TryParse(args[7], out wait) ? wait : 400 };
+                try
+                {
+                    f.ForTest(section, tab);
+                    if (disk >= 0) f.SelectDiskNumber(disk);
+                }
+                catch (Exception ex) { Console.Error.WriteLine(ex); code = 2; }
                 t.Tick += (s2, e2) =>
                 {
                     t.Stop();
-                    Application.DoEvents();
-                    if (section == "picker") { f.ShotPicker(args[1]); f.Close(); return; }
-                    if (section == "combo") { f.ShotCombo(args[1]); f.Close(); return; }
-                    if (Demo.On)
+                    try
                     {
-                        if (Demo.ScrollY > 0) { f.ScrollPage(Demo.ScrollY); Application.DoEvents(); }
-                        Demo.Save(f, args[1]); f.Close(); return;
+                        if (section == "picker") { f.ShotPicker(args[1]); }
+                        else
+                        {
+                            var root = (FrameworkElement)f.Content;
+                            if (Demo.ScrollY > 0) { f.ScrollPage(Demo.ScrollY); }
+                            Demo.Save(root, w, h - 32, scale, args[1]);
+                        }
                     }
-                    if (Demo.ScrollY > 0) { f.ScrollPage(Demo.ScrollY); Application.DoEvents(); }
-                    using (var bmp = new Bitmap(f.Width, f.Height))
-                    {
-                        f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
-                        bmp.Save(args[1], ImageFormat.Png);
-                    }
-                    f.Close();
+                    catch (Exception ex) { Console.Error.WriteLine(ex); code = 2; }
+                    f.ExitApp();
                 };
                 t.Start();
             };
-            Application.Run(f);
-            return 0;
+            app.MainWindow = f;
+            f.Show();
+            app.Run();
+            return code;
         }
     }
 }

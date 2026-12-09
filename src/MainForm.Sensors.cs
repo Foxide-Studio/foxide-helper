@@ -1,8 +1,14 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Linq;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
@@ -23,18 +29,21 @@ namespace FoxideDisk
         public List<Line> Lines = new List<Line>();
         int RowH { get { return Theme.Dp(26); } }
         int hoverRow = -1, copiedRow = -1;
-        readonly Timer copiedTimer = new Timer { Interval = 1500 };
+        readonly UiTimer copiedTimer = new UiTimer { Interval = 1500 };
 
         public SensorTable()
         {
             Cursor = Cursors.Hand;
             copiedTimer.Tick += (s, e) => { copiedTimer.Stop(); copiedRow = -1; Invalidate(); };
-            var menu = new ContextMenuStrip { Font = Theme.Body };
-            var one = new ToolStripMenuItem(L.T("Копировать строку"), null, (s, e) => CopyRow(menuRow));
-            var all = new ToolStripMenuItem(L.T("Копировать всю таблицу"), null, (s, e) => CopyAll());
+            var menu = new System.Windows.Controls.ContextMenu();
+            var one = new System.Windows.Controls.MenuItem { Header = L.T("Копировать строку"), Icon = U.Icon("\uE8C8", 14, null) };
+            one.Click += (s, e) => CopyRow(menuRow);
+            var all = new System.Windows.Controls.MenuItem { Header = L.T("Копировать всю таблицу") };
+            all.Click += (s, e) => CopyAll();
             menu.Items.Add(one); menu.Items.Add(all);
-            menu.Opening += (s, e) => { menuRow = hoverRow; one.Enabled = RowText(menuRow) != null; Theme.Apply(menu); };
-            ContextMenuStrip = menu;
+            menu.Opened += (s, e) => { menuRow = hoverRow; one.IsEnabled = RowText(menuRow) != null; };
+            menu.Closed += (s, e) => { if (!IsMouseOver) { hoverRow = -1; Invalidate(); } };
+            ContextMenu = menu;
         }
         int menuRow = -1;
         protected override void Dispose(bool disposing) { if (disposing) copiedTimer.Dispose(); base.Dispose(disposing); }
@@ -55,7 +64,7 @@ namespace FoxideDisk
         {
             var t = RowText(i);
             if (t == null) return;
-            try { Clipboard.SetText(t); } catch { return; }
+            try { System.Windows.Clipboard.SetText(t); } catch { return; }
             copiedRow = i; copiedTimer.Stop(); copiedTimer.Start(); Invalidate();
         }
 
@@ -71,11 +80,11 @@ namespace FoxideDisk
                 sb.AppendLine();
             }
             if (sb.Length == 0) return;
-            try { Clipboard.SetText(sb.ToString()); } catch { }
+            try { System.Windows.Clipboard.SetText(sb.ToString()); } catch { }
         }
 
         protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); int r = RowAt(e.Y); if (r != hoverRow) { hoverRow = r; Invalidate(); } }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (hoverRow != -1 && (ContextMenuStrip == null || !ContextMenuStrip.Visible)) { hoverRow = -1; Invalidate(); } }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (hoverRow != -1 && (ContextMenu == null || !ContextMenu.IsOpen)) { hoverRow = -1; Invalidate(); } }
         protected override void OnMouseClick(MouseEventArgs e) { base.OnMouseClick(e); if (e.Button == MouseButtons.Left) CopyRow(RowAt(e.Y)); }
         public int HeightFor(int width) { return RowH * (Lines.Count + 1) + Theme.Dp(4); }
 
@@ -176,7 +185,7 @@ namespace FoxideDisk
                 if (!h.Collapsed) refresh();
                 page.PerformLayout(); page.Invalidate(true);
             };
-            var timer = new Timer { Interval = 2000 };
+            var timer = new UiTimer { Interval = 2000 };
             timer.Tick += (o, e) => { if (Visible && !h.Collapsed) refresh(); };
             timer.Start();
             s.Disposed += (o, e) => timer.Dispose();

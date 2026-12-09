@@ -186,8 +186,9 @@ void main(){
             if (Demo.On) { Demo.PaintGpu(e.Graphics, ClientRectangle); return; }
             var P = Theme.P;
             e.Graphics.Clear(P.Dark ? Color.FromArgb(14, 15, 18) : Color.FromArgb(28, 30, 36));
-            TextRenderer.DrawText(e.Graphics, Error ?? L.T("Здесь будет изображение теста"), Theme.Body, ClientRectangle,
-                Error != null ? P.Danger : Color.FromArgb(160, 165, 175), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+            using (var f = new Font("Segoe UI", 10f))
+                TextRenderer.DrawText(e.Graphics, Error ?? L.T("Здесь будет изображение теста"), f, ClientRectangle,
+                    Error != null ? Color.FromArgb(255, 153, 164) : Color.FromArgb(160, 165, 175), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
         }
 
         public void StartRender()

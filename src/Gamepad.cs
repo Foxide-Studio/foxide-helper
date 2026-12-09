@@ -1,9 +1,14 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {

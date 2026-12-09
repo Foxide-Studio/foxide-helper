@@ -1,8 +1,16 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Linq;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
+using W = System.Windows;
+using WC = System.Windows.Controls;
 
 namespace FoxideDisk
 {
@@ -88,7 +96,7 @@ namespace FoxideDisk
                     }
                 }
             };
-            var timer = new Timer { Interval = 2000 };
+            var timer = new UiTimer { Interval = 2000 };
             timer.Tick += (s, e) => { if (section == "home" && Visible) refresh(); };
             timer.Start();
             card.Disposed += (s, e) => timer.Dispose();
@@ -105,27 +113,26 @@ namespace FoxideDisk
         {
             var selected = new HashSet<string>(HomeSensorKeys());
             var before = new HashSet<string>(selected);
-            using (var f = new Form())
             {
-                f.Text = L.T("Мои датчики");
-                f.FormBorderStyle = FormBorderStyle.Sizable;
-                f.MinimizeBox = f.MaximizeBox = false;
-                f.ShowInTaskbar = false;
-                f.Icon = Icon;
-                f.StartPosition = FormStartPosition.CenterParent;
-                f.AutoScaleMode = AutoScaleMode.None;
-                f.Font = Theme.Body;
-                f.ClientSize = new Size(Theme.Dp(620), Math.Min(Theme.Dp(720), Screen.FromControl(this).WorkingArea.Height - Theme.Dp(80)));
-                f.MinimumSize = new Size(Theme.Dp(480), Theme.Dp(360));
-
-                var list = new Stack { Pad = 20, Gap = 4, Dock = DockStyle.Fill, Bg = () => Theme.P.Back };
-                list.AutoScrollEnabled = true;
-                var bottom = new Stack { Pad = 14, Dock = DockStyle.Bottom, Bg = () => Theme.P.Back };
+                var f = new FluentWindow { Title = L.T("Мои датчики"), Width = 620, Height = Math.Min(720, W.SystemParameters.WorkArea.Height - 80), MinWidth = 480, MinHeight = 360, ShowInTaskbar = false };
+                if (IsVisible) { f.Owner = this; f.WindowStartupLocation = W.WindowStartupLocation.CenterOwner; }
+                var root = new WC.Grid();
+                root.RowDefinitions.Add(new WC.RowDefinition { Height = new W.GridLength(1, W.GridUnitType.Star) });
+                root.RowDefinitions.Add(new WC.RowDefinition { Height = W.GridLength.Auto });
+                var list = new Stack { Pad = 20, Gap = 4 };
+                var scroll = new WC.ScrollViewer { Content = list, VerticalScrollBarVisibility = WC.ScrollBarVisibility.Auto };
+                var layer = new WC.Border { Child = scroll, BorderThickness = new W.Thickness(0, 0, 0, 1) };
+                layer.SetResourceReference(WC.Border.BackgroundProperty, "B.Layer");
+                layer.SetResourceReference(WC.Border.BorderBrushProperty, "B.CardStroke");
+                root.Children.Add(layer);
+                var bottom = new Stack { Pad = 0, Margin = new W.Thickness(20, 14, 20, 16) };
+                WC.Grid.SetRow(bottom, 1); root.Children.Add(bottom);
+                f.Content = root;
+                bool done = false;
                 var ok = new FlatButton(L.T("Готово"), BtnKind.Primary);
-                ok.Click += (s, e) => f.DialogResult = DialogResult.OK;
-                var none = new FlatButton(L.T("Убрать все"), BtnKind.Ghost);
-                bottom.Controls.Add(new Row { MinHeight = 38 }.Add(none, 160).Add(new Panel(), -1).Add(ok, 140));
-                bottom.Height = bottom.HeightFor(f.ClientSize.Width);
+                ok.Click += (s, e) => { done = true; f.Close(); };
+                var none = new FlatButton(L.T("Убрать все"), BtnKind.Secondary);
+                bottom.Controls.Add(new Row { MinHeight = 34 }.Add(none, 160).Add(new Panel(), -1).Add(ok, 140));
 
                 list.Controls.Add(new TextBlock(L.T("Отметьте датчики, которые нужно показывать на «Главной». Значения обновляются каждые 2 секунды."), TStyle.Muted));
                 var toggles = new List<Toggle>();
@@ -136,12 +143,12 @@ namespace FoxideDisk
                     try { rows = p.Value.Value() ?? new List<SensorRow>(); } catch { rows = new List<SensorRow>(); }
                     rows = rows.Where(r => r.Value.HasValue).ToList();
                     if (rows.Count == 0) continue;
-                    list.Controls.Add(new Panel { Height = Theme.Dp(8) });
+                    list.Controls.Add(new Panel { Height = 8 });
                     list.Controls.Add(new TextBlock(p.Value.Key, TStyle.Section) { Single = true });
                     string grp = null;
                     foreach (var r in rows)
                     {
-                        if (r.Group != grp) { grp = r.Group; list.Controls.Add(new TextBlock(grp, TStyle.Bold) { Single = true }); }
+                        if (r.Group != grp) { grp = r.Group; list.Controls.Add(new TextBlock(grp, TStyle.Bold) { Single = true, Margin = new W.Thickness(0, 6, 0, 0) }); }
                         string key = SensorKey(p.Key, r);
                         var tg = new Toggle(r.Name + "  ·  " + FormatSensor(r), selected.Contains(key));
                         tg.CheckedChanged += (s, e) => { if (tg.Checked) selected.Add(key); else selected.Remove(key); };
@@ -153,17 +160,16 @@ namespace FoxideDisk
                 if (count == 0) list.Controls.Add(new TextBlock(L.T("Датчики ещё не опрошены — подождите пару секунд и откройте окно снова."), TStyle.Muted));
                 none.Click += (s, e) => { foreach (var t in toggles) t.Checked = false; selected.Clear(); };
 
-                f.Controls.Add(list);
-                f.Controls.Add(bottom);
-                f.HandleCreated += (s, e) => { Theme.Apply(f); Theme.ApplyTitleBar(f); };
                 if (pickerShot != null)
                 {   // diagnostics (--shot picker): render the dialog to a PNG instead of showing it modally
-                    f.StartPosition = FormStartPosition.Manual; f.Location = new Point(-20000, -20000); f.Show(); Application.DoEvents();
-                    using (var bmp = new Bitmap(f.Width, f.Height)) { f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height)); bmp.Save(pickerShot, System.Drawing.Imaging.ImageFormat.Png); }
+                    f.WindowStartupLocation = W.WindowStartupLocation.Manual; f.Owner = null; f.Left = -20000; f.Top = -20000; f.ShowActivated = false;
+                    f.Show();
+                    Demo.Save(root, f.Width - 16, f.Height - 40, Demo.On ? 1.5 : 1, pickerShot);
                     f.Close();
                     return false;
                 }
-                if (f.ShowDialog(this) != DialogResult.OK) return false;
+                f.ShowDialog();
+                if (!done) return false;
             }
             // keep the user's order: old keys first, new ones appended
             var keys = HomeSensorKeys().Where(selected.Contains).ToList();

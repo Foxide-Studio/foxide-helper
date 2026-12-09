@@ -2,7 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
@@ -171,7 +178,7 @@ namespace FoxideDisk
         {
             if (letter != '\0')
             {
-                if (FxMessage.Show(this, L.F("Том {0}: ({1}) готов. Открыть его в Проводнике?", letter, fs), L.T("Готово"), MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                if (FxMessage.Show(this, L.F("Том {0}: ({1}) готов. Открыть его в Проводнике?", letter, fs), L.T("Готово"), MessageBoxButtons.YesNo, MessageBoxIcon.Information) == Ui.DialogResult.Yes)
                     OpenVolume(letter);
             }
             else FxMessage.Show(this, L.F("Том ({0}) готов.", fs), L.T("Готово"), MessageBoxButtons.OK, MessageBoxIcon.Information);

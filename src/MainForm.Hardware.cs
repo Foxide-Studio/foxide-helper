@@ -3,7 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
@@ -28,6 +35,7 @@ namespace FoxideDisk
                     if (hw == null) hw = new HwSensorsLive();
                     hw.Poll();
                     PollPawn();
+                    try { RegulateFans(); } catch { }
                     trayBatteryLine = Settings.TrayBattery && BatteryService.HasBattery ? BatteryService.TrayLine() : null;
                     if (BatteryService.HasBattery) hwBattery = BatteryService.Combined(BatteryService.Query());
                 }
@@ -52,15 +60,15 @@ namespace FoxideDisk
             if (Settings.TraySensors && hw != null)
                 foreach (var kv in PawnTrayLines(hw.TrayLines()))
                 {
-                    trayMenu.Items.Add(new ToolStripMenuItem(kv.Key + "   " + kv.Value, null, (s, e) => { ShowFromTray(); SelectSection("cooling"); }));
+                    trayMenu.Items.Add(new System.Windows.Forms.ToolStripMenuItem(kv.Key + "   " + kv.Value, null, (s, e) => { ShowFromTray(); SelectSection("cooling"); }));
                     added++;
                 }
             if (Settings.TrayBattery && trayBatteryLine != null)
             {
-                trayMenu.Items.Add(new ToolStripMenuItem(trayBatteryLine, null, (s, e) => { ShowFromTray(); SelectSection("battery"); }));
+                trayMenu.Items.Add(new System.Windows.Forms.ToolStripMenuItem(trayBatteryLine, null, (s, e) => { ShowFromTray(); SelectSection("battery"); }));
                 added++;
             }
-            if (added > 0) trayMenu.Items.Add(new ToolStripSeparator());
+            if (added > 0) trayMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         }
 
         // ---------------------------------------------------------------- graphics card info
@@ -126,7 +134,8 @@ namespace FoxideDisk
             var fanRows = new Dictionary<string, KeyValuePair<TextBlock, ThemedCombo>>();
             bool built = false;
             int boardFanCount = 0;
-            var ui = new System.Windows.Forms.Timer { Interval = 2000 };
+            var fanBlocks = new List<Action>();
+            var ui = new UiTimer { Interval = 2000 };
             Action refresh = null;
             Func<string, string, StatTile> tile = (key, title) =>
             {
@@ -191,7 +200,7 @@ namespace FoxideDisk
 
                 // fans
                 var bfans = PawnOn ? pawnFans : new List<BoardFan>();
-                if (built && bfans.Count != boardFanCount) { built = false; fanRows.Clear(); }
+                if (built && bfans.Count != boardFanCount) { built = false; fanRows.Clear(); fanBlocks.Clear(); }
                 if (!built)
                 {
                     boardFanCount = bfans.Count;
@@ -203,21 +212,13 @@ namespace FoxideDisk
                         var val = new TextBlock("", TStyle.Muted) { Single = true };
                         ThemedCombo mode = null;
                         var row = new Row { MinHeight = 38 }.Add(name, 240).Add(val, -1);
+                        fstack.Controls.Add(row);
                         if (bf.CanControl)
                         {
-                            int[] pcts = { 0, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
-                            mode = new ThemedCombo(pcts.Select(p => p == 0 ? L.T("автоматически") : p + " %").ToArray()) { SelectedIndex = 0 };
-                            int idx = bf.Index;
-                            mode.SelectedIndexChanged += (s2, e2) =>
-                            {
-                                int p = pcts[mode.SelectedIndex]; string why;
-                                Telemetry.Count(p == 0 ? "action.board_fan_auto" : "action.board_fan_manual");
-                                if (!PawnSetFan(idx, p, out why))
-                                    FxMessage.Show(this, L.T("Не удалось изменить скорость вентилятора.") + (string.IsNullOrEmpty(why) ? "" : "\n\n" + why), L.T("Охлаждение"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                            };
-                            row.Add(mode, 170);
+                            Action fr;
+                            fstack.Controls.Add(FanControlBlock(BoardFanKey(bf.Index), out fr));
+                            fanBlocks.Add(fr);
                         }
-                        fstack.Controls.Add(row);
                         fanRows["board|" + bf.Index] = new KeyValuePair<TextBlock, ThemedCombo>(val, mode);
                     }
                     if (h.Fans.Count == 0 && bfans.Count == 0)
@@ -229,29 +230,21 @@ namespace FoxideDisk
                         var val = new TextBlock("", TStyle.Muted) { Single = true };
                         ThemedCombo mode = null;
                         var row = new Row { MinHeight = 38 }.Add(name, 240).Add(val, -1);
-                        if (f.CanControl)
-                        {
-                            int[] pcts = { 0, 30, 40, 50, 60, 70, 80, 90, 100 };
-                            mode = new ThemedCombo(pcts.Select(p => p == 0 ? L.T("автоматически") : p + " %").ToArray()) { SelectedIndex = 0 };
-                            var ff = f;
-                            mode.SelectedIndexChanged += (s, e) =>
-                            {
-                                var hh = hw; if (hh == null) return;
-                                string why; int p = pcts[mode.SelectedIndex];
-                                Telemetry.Count(p == 0 ? "action.fan_auto" : "action.fan_manual");
-                                bool ok = p == 0 ? hh.ResetGpuFan(ff.GpuIndex, ff.FanIndex, out why) : hh.SetGpuFanPercent(ff.GpuIndex, ff.FanIndex, p, out why);
-                                if (!ok) FxMessage.Show(this, L.T("Драйвер не позволил изменить скорость вентилятора.") + (string.IsNullOrEmpty(why) ? "" : "\n\n" + why), L.T("Охлаждение"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                            };
-                            row.Add(mode, 170);
-                        }
                         fstack.Controls.Add(row);
+                        if (f.CanControl && f.GpuIndex >= 0 && f.FanIndex >= 0)
+                        {
+                            Action fr;
+                            fstack.Controls.Add(FanControlBlock(GpuFanKey(f.GpuIndex, f.FanIndex), out fr));
+                            fanBlocks.Add(fr);
+                        }
                         fanRows[key] = new KeyValuePair<TextBlock, ThemedCombo>(val, mode);
                     }
                     if (h.Fans.Any(x => x.CanControl) || bfans.Any(x => x.CanControl))
-                        fstack.Controls.Add(new TextBlock(L.T("Ручная скорость действует, пока открыта программа: при выходе вентиляторы возвращаются в автоматический режим. Не ставьте низкую скорость под нагрузкой."), TStyle.Small));
+                        fstack.Controls.Add(new TextBlock(L.T("Постоянная скорость и кривые действуют, пока программа открыта (в том числе свёрнута в трей); при выходе вентиляторы возвращаются под управление платы. По кривой программа каждые 4 секунды читает датчик: разгон быстрый (до +20 % за шаг), сброс плавный (−4 % за шаг), остывание меньше чем на 3 °C обороты не снижает. Если датчик перестал читаться — 100 %. Настройки сохраняются."), TStyle.Small));
                     Theme.Apply(fstack);
                     fcard.PerformLayout(); page.PerformLayout();
                 }
+                foreach (var fb in fanBlocks) fb();
                 foreach (var bf in bfans)
                 {
                     KeyValuePair<TextBlock, ThemedCombo> r;
@@ -283,7 +276,7 @@ namespace FoxideDisk
             refresh();
         }
 
-        static Func<System.Drawing.Color> TempColor(double? t, double warn, double bad)
+        static Func<Color> TempColor(double? t, double warn, double bad)
         {
             return () => !t.HasValue ? Theme.P.Text : t >= bad ? Theme.P.Danger : t >= warn ? Theme.P.Warning : Theme.P.Success;
         }
@@ -293,7 +286,7 @@ namespace FoxideDisk
         bool pawnInstalling;
 
         /// <summary>State of the PawnIO driver and the install button (shown on Cooling, CPU and GPU pages).</summary>
-        Control PawnCard()
+        Stack PawnCard()
         {
             string problem = Environment.GetEnvironmentVariable("FH_FAKE_NOPAWN") == "1" ? L.T("Драйвер PawnIO не установлен.") : PawnIo.Problem();
             if (problem == null)

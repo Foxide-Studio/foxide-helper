@@ -1,7 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
@@ -27,6 +34,17 @@ namespace FoxideDisk
         /// <summary>Called from the sensor worker (StartHwPoller) after hw.Poll().</summary>
         void PollPawn()
         {
+            if (Demo.On && Settings.UsePawnIo)
+            {   // screenshots: two controllable board fans with a temperature sensor
+                pawnOpened = true;
+                var st = FanCurves.Snapshot();
+                Func<int, int, double?> pct = (i, def) => { FanCfg c; return st.TryGetValue(BoardFanKey(i), out c) && c.Mode != "auto" ? (c.Mode == "fixed" ? c.Pct : 52) : def; };
+                pawnFans = new List<BoardFan> {
+                    new BoardFan { Index = 0, Name = "CPU_FAN", Rpm = 1180, Percent = pct(0, 41), CanControl = true },
+                    new BoardFan { Index = 1, Name = "SYS_FAN1", Rpm = 860, Percent = pct(1, 35), CanControl = true } };
+                pawnBoardValues = new List<BoardValue> { new BoardValue { Name = "System", Value = 41, Kind = "temp" } };
+                return;
+            }
             if (!Settings.UsePawnIo || Demo.On) return;
             lock (pawnSync)
             {
@@ -116,7 +134,7 @@ namespace FoxideDisk
                 gT.PerformLayout(); gP.PerformLayout(); gC.PerformLayout();
                 card.PerformLayout(); if (page != null) page.PerformLayout();
             };
-            var timer = new System.Windows.Forms.Timer { Interval = 2000 };
+            var timer = new UiTimer { Interval = 2000 };
             timer.Tick += (s, e) => { if (Visible) refresh(); };
             timer.Start();
             card.Disposed += (s, e) => timer.Dispose();
@@ -132,7 +150,7 @@ namespace FoxideDisk
             if (PawnIo.Installed && Environment.GetEnvironmentVariable("FH_FAKE_NOPAWN") != "1") return null;
             var card = PawnCard();
             var off = new FlatButton(L.T("Не предлагать"), BtnKind.Ghost, "");
-            off.Click += (s, e) => { Settings.PawnOfferOff = true; Settings.Save(); card.Visible = false; if (page != null) page.PerformLayout(); };
+            off.Click += (s, e) => { Settings.PawnOfferOff = true; Settings.Save(); card.SetVisible(false); if (page != null) page.PerformLayout(); };
             card.Controls.Add(new Row { MinHeight = 38 }.Add(off, 200).Add(new Panel(), -1));
             return card;
         }

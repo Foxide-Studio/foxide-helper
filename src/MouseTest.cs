@@ -1,9 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
@@ -25,7 +31,7 @@ namespace FoxideDisk
         readonly List<PointF> trail = new List<PointF>();
         int rawMoves;
         long rateFrom;
-        readonly Timer rateTimer = new Timer { Interval = 250 };
+        readonly UiTimer rateTimer = new UiTimer { Interval = 250 };
         public event EventHandler Changed;
         public const int BounceMs = 80;
 
@@ -35,6 +41,8 @@ namespace FoxideDisk
             SetStyle(ControlStyles.Selectable, true);
             foreach (var id in Ids) { Clicks[id] = 0; Bounces[id] = 0; }
             rateTimer.Tick += (s, e) => TickRate();
+            Loaded += (s, e) => Attach();
+            Unloaded += (s, e) => Detach();
         }
 
         public int HeightFor(int width) { return Theme.Dp(300); }
@@ -71,7 +79,7 @@ namespace FoxideDisk
                 long u;
                 if (upAt.TryGetValue(id, out u) && now - u < BounceMs) Bounces[id]++;
                 long d;
-                if (id == "L" && downAt.TryGetValue(id, out d) && now - d < SystemInformation.DoubleClickTime) LastDoubleMs = (int)(now - d);
+                if (id == "L" && downAt.TryGetValue(id, out d) && now - d < System.Windows.Forms.SystemInformation.DoubleClickTime) LastDoubleMs = (int)(now - d);
                 downAt[id] = now;
                 Held.Add(id);
                 Clicks[id]++;
@@ -85,7 +93,7 @@ namespace FoxideDisk
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             if (e.Delta > 0) WheelUp++; else if (e.Delta < 0) WheelDown++;
-            var h = e as HandledMouseEventArgs; if (h != null) h.Handled = true;   // don't scroll the page while testing
+            e.Handled = true;   // don't scroll the page while testing
             Invalidate(); Fire();
         }
         protected override void OnMouseMove(MouseEventArgs e)
@@ -106,46 +114,52 @@ namespace FoxideDisk
         uint rawBufSize;
         bool rawOn;
 
-        protected override void OnHandleCreated(EventArgs e)
+        System.Windows.Interop.HwndSource src;
+
+        void Attach()
         {
-            base.OnHandleCreated(e);
-            var d = new[] { new RAWINPUTDEVICE { usUsagePage = 1, usUsage = 2, dwFlags = 0, hwndTarget = Handle } };
+            if (src != null) return;
+            src = System.Windows.PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
+            if (src == null) return;
+            src.AddHook(Hook);
+            var d = new[] { new RAWINPUTDEVICE { usUsagePage = 1, usUsage = 2, dwFlags = 0, hwndTarget = src.Handle } };
             rawOn = RegisterRawInputDevices(d, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
             rateFrom = sw.ElapsedMilliseconds;
             rateTimer.Start();
         }
 
-        protected override void OnHandleDestroyed(EventArgs e)
+        void Detach()
         {
             rateTimer.Stop();
+            if (src != null) { src.RemoveHook(Hook); src = null; }
             if (rawOn)
             {
                 var d = new[] { new RAWINPUTDEVICE { usUsagePage = 1, usUsage = 2, dwFlags = 1 /*RIDEV_REMOVE*/, hwndTarget = IntPtr.Zero } };
                 RegisterRawInputDevices(d, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
                 rawOn = false;
             }
-            base.OnHandleDestroyed(e);
         }
 
         protected override void Dispose(bool disposing)
         {
+            Detach();
             if (disposing) rateTimer.Dispose();
             if (rawBuf != IntPtr.Zero) { Marshal.FreeHGlobal(rawBuf); rawBuf = IntPtr.Zero; }
             base.Dispose(disposing);
         }
 
-        protected override void WndProc(ref Message m)
+        IntPtr Hook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (m.Msg == 0x00FF /*WM_INPUT*/) { OnRaw(m.LParam); base.WndProc(ref m); return; }
-            if (m.Msg == 0x020E /*WM_MOUSEHWHEEL*/)
+            if (msg == 0x00FF /*WM_INPUT*/) { if (IsMouseOver) OnRaw(lParam); return IntPtr.Zero; }
+            if (msg == 0x020E /*WM_MOUSEHWHEEL*/ && IsMouseOver)
             {
-                int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+                int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
                 if (delta > 0) WheelRight++; else if (delta < 0) WheelLeft++;
                 Invalidate(); Fire();
-                m.Result = (IntPtr)1;
-                return;
+                handled = true;
+                return (IntPtr)1;
             }
-            base.WndProc(ref m);
+            return IntPtr.Zero;
         }
 
         void OnRaw(IntPtr h)

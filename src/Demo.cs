@@ -249,7 +249,14 @@ namespace FoxideDisk
         /// <summary>Stands in for the OpenGL picture, which DrawToBitmap cannot capture: a Mandelbrot frame.</summary>
         public static void PaintGpu(Graphics g, Rectangle r)
         {
-            int w = Math.Max(1, r.Width / 2), h = Math.Max(1, r.Height / 2);
+            var f = GpuFrame(r.Width, r.Height);
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.DrawImage(f, r);
+        }
+
+        public static Bitmap GpuFrame(int width, int height)
+        {
+            int w = Math.Max(1, width / 2), h = Math.Max(1, height / 2);
             if (gpuFrame == null || gpuFrame.Width != w || gpuFrame.Height != h)
             {
                 if (gpuFrame != null) gpuFrame.Dispose();
@@ -272,43 +279,43 @@ namespace FoxideDisk
                 Marshal.Copy(px, 0, data.Scan0, px.Length);
                 gpuFrame.UnlockBits(data);
             }
-            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            g.DrawImage(gpuFrame, r);
+            return gpuFrame;
         }
 
         static int Clamp(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
         // ---------------------------------------------------------------- window larger than the screen
-        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
-        public const int Width = 2560, Height = 1440;
+                public const int Width = 2560, Height = 1440;
 
-        /// <summary>Client area exactly Width × Height (the frame is cropped away in Save).</summary>
-        public static void Attach(Form f)
+        /// <summary>Renders a window's content to PNG (WPF: RenderTargetBitmap, solid background instead of Mica).</summary>
+        public static void Save(System.Windows.FrameworkElement root, double w, double h, double scale, string path)
         {
-            f.Shown += (s, e) =>
+            for (int pass = 0; pass < 3; pass++)
             {
-                int bw = f.Width - f.ClientSize.Width, bh = f.Height - f.ClientSize.Height;
-                SetWindowPos(f.Handle, IntPtr.Zero, 0, 0, Width + bw, Height + bh, 0x0002 | 0x0004 | 0x0010);   // NOMOVE | NOZORDER | NOACTIVATE
-            };
-        }
-
-        public static void Save(Form f, string path)
-        {
-            using (var full = new Bitmap(f.Width, f.Height))
-            {
-                f.DrawToBitmap(full, new Rectangle(0, 0, f.Width, f.Height));
-                var o = f.PointToScreen(Point.Empty);
-                var crop = new Rectangle(o.X - f.Left, o.Y - f.Top, f.ClientSize.Width, f.ClientSize.Height);
-                using (var bmp = full.Clone(crop, full.PixelFormat)) bmp.Save(path, ImageFormat.Png);
+                root.InvalidateMeasure();
+                root.Measure(new System.Windows.Size(w, h));
+                root.Arrange(new System.Windows.Rect(0, 0, w, h));
             }
+            var dv = new System.Windows.Media.DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(Fluent.Br("B.Back"), null, new System.Windows.Rect(0, 0, w, h));
+                dc.DrawRectangle(new System.Windows.Media.VisualBrush(root) { Stretch = System.Windows.Media.Stretch.None, AlignmentX = System.Windows.Media.AlignmentX.Left, AlignmentY = System.Windows.Media.AlignmentY.Top },
+                    null, new System.Windows.Rect(0, 0, w, h));
+            }
+            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Round(w * scale), (int)Math.Round(h * scale), 96 * scale, 96 * scale, System.Windows.Media.PixelFormats.Pbgra32);
+            bmp.Render(dv);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+            using (var fs = System.IO.File.Create(path)) enc.Save(fs);
         }
 
         /// <summary>WM_GETMINMAXINFO: let the window grow past the screen size.</summary>
-        public static void FixMinMax(ref Message m)
+        public static void FixMinMax(int msg, IntPtr lParam)
         {
-            if (m.Msg != 0x0024 || m.LParam == IntPtr.Zero) return;
-            Marshal.WriteInt32(m.LParam, 8, 8000); Marshal.WriteInt32(m.LParam, 12, 8000);     // ptMaxSize
-            Marshal.WriteInt32(m.LParam, 32, 8000); Marshal.WriteInt32(m.LParam, 36, 8000);    // ptMaxTrackSize
+            if (msg != 0x0024 || lParam == IntPtr.Zero) return;
+            Marshal.WriteInt32(lParam, 8, 8000); Marshal.WriteInt32(lParam, 12, 8000);     // ptMaxSize
+            Marshal.WriteInt32(lParam, 32, 8000); Marshal.WriteInt32(lParam, 36, 8000);    // ptMaxTrackSize
         }
     }
 }

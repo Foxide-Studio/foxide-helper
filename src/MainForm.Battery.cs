@@ -1,8 +1,15 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
@@ -189,10 +196,10 @@ namespace FoxideDisk
         {
             try
             {
-                var f = new Form { Text = L.T("Нагрузка на видеокарту"), Width = Theme.Dp(480), Height = Theme.Dp(320), ShowInTaskbar = false, StartPosition = FormStartPosition.CenterParent };
-                var view = new GpuStressView { Dock = DockStyle.Fill };
+                var f = new System.Windows.Forms.Form { Text = L.T("Нагрузка на видеокарту"), Width = 480, Height = 320, ShowInTaskbar = false, StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen };
+                var view = new GpuStressView { Dock = System.Windows.Forms.DockStyle.Fill };
                 f.Controls.Add(view);
-                f.Show(this);
+                f.Show();
                 view.StartRender();
                 gpuLoadForBattery = () => { try { view.StopRender(); f.Close(); f.Dispose(); } catch { } };
             }

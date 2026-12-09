@@ -1,58 +1,36 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Linq;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
-    public class RolePanel : Panel, IThemed
-    {
-        public Func<Color> Bg;
-        public bool BorderRight, BorderBottom;
-        public RolePanel(Func<Color> bg) { Bg = bg; DoubleBuffered = true; ResizeRedraw = true; }
-        public void ApplyTheme() { BackColor = Bg(); Invalidate(); }
-        /// <summary>Docked children stop 1 px short of a bordered edge, so the separator line is drawn edge to edge
-        /// instead of being covered in the middle (it used to show only as short stubs inside the padding).</summary>
-        public override Rectangle DisplayRectangle
-        {
-            get
-            {
-                var r = base.DisplayRectangle;
-                if (BorderRight) r.Width = Math.Max(0, r.Width - 1);
-                if (BorderBottom) r.Height = Math.Max(0, r.Height - 1);
-                return r;
-            }
-        }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            using (var p = new Pen(Theme.P.Border))
-            {
-                if (BorderRight) e.Graphics.DrawLine(p, Width - 1, 0, Width - 1, Height);
-                if (BorderBottom) e.Graphics.DrawLine(p, 0, Height - 1, Width, Height - 1);
-            }
-        }
-    }
-
     public class LogoHeader : FxControl
     {
-        public LogoHeader() { Height = Theme.Dp(66); }
+        static System.Windows.Media.ImageSource img;
+        public LogoHeader() { Height = 66; }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = Prep(e);
-            int s = Theme.Dp(36);
-            if (Width < Theme.Dp(120))
+            int s = 32;
+            if (img == null) try { img = Fluent.Img(Logo.Render(96)); } catch { }
+            if (Width < 120)
             {
-                Logo.Draw(g, new RectangleF((Width - s) / 2f, (Height - s) / 2f, s, s));
+                if (img != null) g.DrawImage(img, (Width - s) / 2f, (Height - s) / 2f, s, s);
                 return;
             }
-            Logo.Draw(g, new RectangleF(Theme.Dp(8), (Height - s) / 2f, s, s));
-            int x = Theme.Dp(8) + s + Theme.Dp(12);
-            DrawT(g, "Foxide Helper", Theme.Section, new Rectangle(x, Height / 2 - Theme.Dp(20), Width - x, Theme.Dp(22)), Theme.P.Text, LeftMid);
-            DrawT(g, L.T("Диски, память, нагрузка"), Theme.Small, new Rectangle(x, Height / 2 + Theme.Dp(2), Width - x, Theme.Dp(18)), Theme.P.Muted, LeftMid);
+            if (img != null) g.DrawImage(img, 6, (Height - s) / 2f, s, s);
+            int x = 6 + s + 12;
+            DrawT(g, "Foxide Helper", Theme.Section, new Rectangle(x, Height / 2 - 21, Width - x, 22), Theme.P.Text, LeftMid);
+            DrawT(g, L.T("Диски, память, нагрузка"), Theme.Small, new Rectangle(x, Height / 2 + 1, Width - x, 18), Theme.P.Muted, LeftMid);
         }
     }
 
@@ -170,19 +148,19 @@ namespace FoxideDisk
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             Color bg = selected ? Theme.Mix(P.Surface, P.Accent, P.Dark ? .14f : .07f)
                      : hover && Enabled ? Theme.Mix(P.Surface, P.Text, .04f) : P.Surface;
-            Theme.FillRound(g, bg, r, Theme.Dpf(10));
-            Theme.DrawRound(g, selected ? P.Accent : P.Border, r, Theme.Dpf(10));
+            Theme.FillRound(g, bg, r, Theme.Dpf(8));
+            Theme.DrawRound(g, selected ? P.Accent : P.Border, r, Theme.Dpf(8));
 
             var cr = IconRect;
             if (iconHover && Enabled)
             {
-                Theme.FillRound(g, P.Accent, cr, Theme.Dpf(10));
+                Theme.FillRound(g, P.Accent, cr, Theme.Dpf(8));
                 float es = Theme.Dpf(18);
                 DrawEject(g, new RectangleF(cr.X + (cr.Width - es) / 2, cr.Y + (cr.Height - es) / 2 + Theme.Dpf(1), es, es), P.AccentText);
             }
             else
             {
-                Theme.FillRound(g, Theme.Mix(P.Surface, P.Accent, P.Dark ? .22f : .13f), cr, Theme.Dpf(10));
+                Theme.FillRound(g, Theme.Mix(P.Surface, P.Accent, P.Dark ? .22f : .13f), cr, Theme.Dpf(8));
                 DrawT(g, DiskService.KindGlyph(d.Kind), Theme.Glyph(14f), Rectangle.Round(cr), P.Accent, CenterMid);
                 if (CanEject)
                 {
@@ -395,7 +373,7 @@ namespace FoxideDisk
                 {
                     if (c == 0)
                     {
-                        var sw = new RectangleF(x + 2, y + RowH / 2f - Theme.Dpf(6), Theme.Dpf(12), Theme.Dpf(12));
+                        var sw = new RectangleF(x + 2, y + RowH / 2f - Theme.Dpf(6), Theme.Dpf(12), Theme.Dpf(8));
                         Theme.FillRound(g, colors[i], sw, Theme.Dpf(3));
                         if (p.IsGap) Theme.DrawRound(g, P.Border, sw, Theme.Dpf(3));
                     }
@@ -680,8 +658,8 @@ namespace FoxideDisk
             var g = Prep(e); var P = Theme.P;
             var sc = Look.HealthColor(d.Health);
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Theme.FillRound(g, Theme.Mix(P.Surface, sc, P.Dark ? .10f : .05f), r, Theme.Dpf(12));
-            Theme.DrawRound(g, Theme.Mix(P.Border, sc, .35f), r, Theme.Dpf(12));
+            Theme.FillRound(g, Theme.Mix(P.Surface, sc, P.Dark ? .10f : .05f), r, Theme.Dpf(8));
+            Theme.DrawRound(g, Theme.Mix(P.Border, sc, .35f), r, Theme.Dpf(8));
 
             // ring
             float th = Theme.Dpf(11);
@@ -927,69 +905,5 @@ namespace FoxideDisk
     {
         public Divider() { Height = 1; }
         protected override void OnPaint(PaintEventArgs e) { e.Graphics.Clear(Theme.P.Border); }
-    }
-
-    /// <summary>"Type the disk number" confirmation before erasing.</summary>
-    public class ConfirmDialog : Form
-    {
-        readonly TextBox box;
-        readonly FlatButton ok;
-        readonly string expected;
-        readonly Stack root;
-
-        public ConfirmDialog(DiskInfo d, WipeOptions o)
-        {
-            expected = d.Number.ToString(CultureInfo.InvariantCulture);
-            Text = L.T("Подтверждение — Foxide Helper");
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = false;
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            AutoScaleMode = AutoScaleMode.None;
-            Font = Theme.Body;
-
-            root = new Stack { Pad = 20, Gap = 12, Dock = DockStyle.Fill, Bg = () => Theme.P.Back };
-            string parts = d.Partitions.Count == 0 ? L.T("разделов нет")
-                : string.Join(", ", d.Partitions.Select(p => (p.Letter != '\0' ? p.Letter + ": " : "") + p.Type + " " + DiskService.FormatSize(p.Size)));
-            string what = o.Describe();
-            if (o.ZeroFill) what += " " + L.T("Диск будет полностью перезаписан нулями — это может занять несколько часов.");
-
-            root.Controls.Add(new Banner(BannerKind.Danger, L.F("Стереть диск {0}?", d.Number),
-                L.F("{0}, {1}.\nРазделы: {2}.\n\nВСЕ данные будут удалены без возможности восстановления. {3}", d.Model, DiskService.FormatSize(d.Size), parts, what)));
-            root.Controls.Add(new TextBlock(L.F("Для подтверждения введите номер диска: {0}", expected), TStyle.Bold));
-            box = new TextBox { Font = Theme.Subtitle, BorderStyle = BorderStyle.FixedSingle };
-            box.TextChanged += (s, e) => ok.Enabled = box.Text.Trim() == expected;
-            box.KeyDown += (s, e) =>
-            {
-                if (e.KeyCode == Keys.Enter && ok.Enabled) { e.SuppressKeyPress = true; DialogResult = DialogResult.OK; }
-                if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; DialogResult = DialogResult.Cancel; }
-            };
-            root.Controls.Add(box);
-
-            var row = new Row { MinHeight = 38 };
-            var cancel = new FlatButton(L.T("Отмена"), BtnKind.Secondary);
-            cancel.Click += (s, e) => DialogResult = DialogResult.Cancel;
-            ok = new FlatButton(L.T("Стереть диск"), BtnKind.Danger, "") { Enabled = false };
-            ok.Click += (s, e) => { if (ok.Enabled) DialogResult = DialogResult.OK; };
-            row.Add(new Panel(), -1).Add(cancel, 120).Add(ok, 170);
-            root.Controls.Add(row);
-            Controls.Add(root);
-
-            int w = Theme.Dp(540);
-            ClientSize = new Size(w, root.HeightFor(w));
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            Theme.Apply(this);
-            Theme.ApplyTitleBar(this);
-        }
-
-        protected override void OnShown(EventArgs e)
-        {
-            base.OnShown(e);
-            box.Focus();
-        }
     }
 }

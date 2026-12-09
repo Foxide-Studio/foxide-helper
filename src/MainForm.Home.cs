@@ -1,10 +1,16 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Linq;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 using Microsoft.Win32;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
@@ -135,7 +141,7 @@ namespace FoxideDisk
                 tStat.Set(Settings.SendStats ? L.T("включена") : L.T("выключена"), L.T("анонимная статистика и отчёты о сбоях"));
             };
             refresh();
-            var timer = new Timer { Interval = 3000 };
+            var timer = new UiTimer { Interval = 3000 };
             timer.Tick += (s, e) => { if (section == "home" && Visible) refresh(); };
             timer.Start();
             sys.Disposed += (s, e) => timer.Dispose();

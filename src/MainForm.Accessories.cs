@@ -1,8 +1,14 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Linq;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
@@ -158,7 +164,7 @@ namespace FoxideDisk
                 tBat.Visible = bat != null;
                 if (bat != null) tBat.Set(bat.Contains(":") ? bat.Substring(bat.IndexOf(':') + 1).Trim() : bat, cur.Name);
             };
-            var timer = new Timer { Interval = 16 };
+            var timer = new UiTimer { Interval = 16 };
             int slow = 0;
             timer.Tick += (s, e) =>
             {
@@ -233,7 +239,7 @@ namespace FoxideDisk
             var grid = new TileGrid { MinTile = 170, TileH = 92 };
             var tBtn = new StatTile(L.T("Нажатия кнопок"), "—");
             var tBounce = new StatTile(L.T("Ложные двойные клики"), "0", L.F("повтор быстрее {0} мс", MouseView.BounceMs));
-            var tDbl = new StatTile(L.T("Двойной щелчок"), "—", L.F("порог Windows {0} мс", SystemInformation.DoubleClickTime));
+            var tDbl = new StatTile(L.T("Двойной щелчок"), "—", L.F("порог Windows {0} мс", System.Windows.Forms.SystemInformation.DoubleClickTime));
             var tRate = new StatTile(L.T("Частота опроса"), "—", L.T("быстро водите мышью в рамке"));
             var tWheel = new StatTile(L.T("Колесо"), "—");
             foreach (var t in new[] { tBtn, tBounce, tDbl, tRate, tWheel }) grid.Controls.Add(t);
@@ -252,7 +258,7 @@ namespace FoxideDisk
                 var bad = MouseView.Ids.Select((id, i) => view.Bounces[id] > 0 ? names[i] + " " + view.Bounces[id] : null).Where(x => x != null).ToArray();
                 tBounce.Set(b.ToString(), b > 0 ? string.Join(", ", bad) : L.F("повтор быстрее {0} мс", MouseView.BounceMs));
                 tBounce.ValueColor = b > 0 ? (Func<Color>)(() => Theme.P.Warning) : null;
-                tDbl.Set(view.LastDoubleMs >= 0 ? view.LastDoubleMs + " " + L.T("мс") : "—", L.F("порог Windows {0} мс", SystemInformation.DoubleClickTime));
+                tDbl.Set(view.LastDoubleMs >= 0 ? view.LastDoubleMs + " " + L.T("мс") : "—", L.F("порог Windows {0} мс", System.Windows.Forms.SystemInformation.DoubleClickTime));
                 tRate.Set(view.RateNow > 0 ? view.RateNow + " " + L.T("Гц") : view.RateMax > 0 ? "—" : "—",
                     view.RateMax > 0 ? L.F("макс. {0} Гц", view.RateMax) : L.T("быстро водите мышью в рамке"));
                 tWheel.Set("▲" + view.WheelUp + "  ▼" + view.WheelDown, view.WheelLeft + view.WheelRight > 0 ? L.F("наклон: влево {0}, вправо {1}", view.WheelLeft, view.WheelRight) : L.T("вверх · вниз"));

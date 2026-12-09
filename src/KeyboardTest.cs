@@ -1,10 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
@@ -117,12 +123,12 @@ namespace FoxideDisk
                 if (upAt.TryGetValue(id, out u) && time - u < 30) Chatter.Add(id);
                 MaxTogether = Math.Max(MaxTogether, Down.Count);
                 Tested.Add(id);
-                string name = byId.ContainsKey(id) && byId[id].Label.Length > 0 ? byId[id].Label : ((Keys)vk).ToString();
+                string name = byId.ContainsKey(id) && byId[id].Label.Length > 0 ? byId[id].Label : ((System.Windows.Forms.Keys)vk).ToString();
                 if (id == 0x20) name = L.T("Пробел");
                 Last = L.F("{0}  ·  код клавиши {1} (0x{1:X2}), скан-код {2}{3}", name, vk, scan, ext ? " (E0)" : "");
                 if (!byId.ContainsKey(id))
                 {
-                    string n = ((Keys)vk).ToString();
+                    string n = ((System.Windows.Forms.Keys)vk).ToString();
                     if (!Others.Contains(n)) Others.Add(n);
                 }
             }
@@ -149,7 +155,7 @@ namespace FoxideDisk
             var P = Theme.P;
             float u = Math.Min((Width - 2) / TotalW, Theme.Dpf(54));
             float ox = Math.Max(0, (Width - u * TotalW) / 2), pad = Math.Max(1.5f, u * 0.06f);
-            using (var f = new Font("Segoe UI", Math.Max(6f, u * 0.24f) / Theme.Scale * Theme.Scale, GraphicsUnit.Pixel))
+            var f = new Font(Fluent.Ui, Math.Max(6f, u * 0.24f), false);
                 foreach (var k in keys)
                 {
                     var r = new RectangleF(ox + k.X * u + pad, k.Y * u + pad, k.W * u - pad * 2, k.H * u - pad * 2);
@@ -176,12 +182,14 @@ namespace FoxideDisk
 
         readonly HookProc proc;      // kept alive for the lifetime of the hook
         IntPtr hook;
-        readonly Form owner;
+        readonly System.Windows.Window owner;
+        IntPtr ownerHwnd;
         readonly Action<int, int, bool, bool, uint> sink;
 
-        public KeyHook(Form owner, Action<int, int, bool, bool, uint> sink)
+        public KeyHook(System.Windows.Window owner, Action<int, int, bool, bool, uint> sink)
         {
             this.owner = owner; this.sink = sink;
+            ownerHwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
             proc = Proc;
             using (var p = Process.GetCurrentProcess()) using (var m = p.MainModule)
                 hook = SetWindowsHookEx(13 /*WH_KEYBOARD_LL*/, proc, GetModuleHandle(m.ModuleName), 0);
@@ -196,7 +204,8 @@ namespace FoxideDisk
                 try
                 {
                     IntPtr fg = GetForegroundWindow();
-                    if (!owner.IsDisposed && owner.IsHandleCreated && fg == owner.Handle)
+                    if (ownerHwnd == IntPtr.Zero) ownerHwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
+                    if (ownerHwnd != IntPtr.Zero && fg == ownerHwnd)
                     {
                         var k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
                         int msg = wParam.ToInt32();

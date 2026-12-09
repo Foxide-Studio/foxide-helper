@@ -1,820 +1,746 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Linq;
-using System.Runtime.InteropServices;
-using System.Windows.Forms;
+using FoxideDisk.Ui;
+using Color = FoxideDisk.Ui.Color;
+using Rectangle = System.Drawing.Rectangle;
+using RectangleF = System.Drawing.RectangleF;
+using Point = System.Drawing.Point;
+using PointF = System.Drawing.PointF;
+using Size = System.Drawing.Size;
+using Control = System.Windows.FrameworkElement;
+using W = System.Windows;
+using WC = System.Windows.Controls;
+using WM = System.Windows.Media;
+using WI = System.Windows.Input;
 
 namespace FoxideDisk
 {
-    // ---------- Base ----------
-    public class FxControl : Control, IThemed
+    // ---------- Base of the drawn views ----------
+    /// <summary>
+    /// A view drawn in code (charts, tables, disk cards). WinForms-shaped: OnPaint(PaintEventArgs) with a GDI-like Graphics,
+    /// OnMouseDown(MouseEventArgs), Click, Width/Height in pixels, Invalidate(); underneath it is a WPF FrameworkElement.
+    /// </summary>
+    public class FxControl : W.FrameworkElement, IThemed, IFx
     {
+        string text = "";
+        bool hoverIn, downIn;
+
         public FxControl()
         {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw |
-                     ControlStyles.SupportsTransparentBackColor, true);
-            Font = Theme.Body;
+            SnapsToDevicePixels = true;
+            UseLayoutRounding = true;
+            IsEnabledChanged += (s, e) => { OnEnabledChanged(EventArgs.Empty); InvalidateVisual(); };
         }
-        public virtual void ApplyTheme()
+
+        public string Text { get { return text; } set { value = value ?? ""; if (text == value) return; text = value; OnTextChanged(EventArgs.Empty); } }
+        protected virtual void OnTextChanged(EventArgs e) { Invalidate(); }
+        public Font Font { get; set; }
+        public object Tag2;
+
+        public new int Width { get { return (int)Math.Round(ActualWidth); } set { base.Width = value; } }
+        public new int Height { get { return (int)Math.Round(ActualHeight > 0 ? ActualHeight : (double.IsNaN(base.Height) ? 0 : base.Height)); } set { base.Height = value; } }
+        public Rectangle ClientRectangle { get { return new Rectangle(0, 0, Width, Height); } }
+        public Size ClientSize { get { return new Size(Width, Height); } }
+        public bool Visible { get { return Visibility == W.Visibility.Visible; } set { this.SetVisible(value); } }
+        public bool Enabled { get { return IsEnabled; } set { IsEnabled = value; } }
+        public bool Focused { get { return IsKeyboardFocused; } }
+        public bool ShowFocusCues { get { return IsKeyboardFocused; } }
+        public bool TabStop { get { return Focusable; } set { Focusable = value; } }
+        public bool Capture { get { return IsMouseCaptured; } set { if (value) CaptureMouse(); else ReleaseMouseCapture(); } }
+        protected void SetStyle(ControlStyles s, bool on) { if ((s & ControlStyles.Selectable) != 0) Focusable = on; }
+        /// <summary>Colour under the view: card surface inside a card, the page layer otherwise.</summary>
+        public Color BackColor { get { return Theme.BackOf(this); } set { } }
+
+        public virtual void ApplyTheme() { InvalidateVisual(); }
+        public void Invalidate() { InvalidateVisual(); if (this is IAutoHeight) InvalidateMeasure(); }
+        public void PerformLayout() { InvalidateMeasure(); }
+
+        // ---- lifetime
+        public bool IsDisposed { get; private set; }
+        public event EventHandler Disposed;
+        public void Dispose() { if (IsDisposed) return; IsDisposed = true; Dispose(true); if (Disposed != null) Disposed(this, EventArgs.Empty); }
+        protected virtual void Dispose(bool disposing) { }
+
+        // ---- layout: fixed Height, or HeightFor(width) for IAutoHeight views
+        protected override W.Size MeasureOverride(W.Size avail)
         {
-            if (Parent != null) BackColor = Parent.BackColor;
-            Invalidate();
+            var ah = this as IAutoHeight;
+            double w = double.IsInfinity(avail.Width) ? 0 : avail.Width;
+            if (ah != null) return new W.Size(w, Math.Max(0, ah.HeightFor((int)Math.Floor(w))));
+            return new W.Size(w, double.IsNaN(base.Height) ? 0 : base.Height);
         }
-        protected override void OnParentChanged(EventArgs e)
+
+        // ---- painting
+        protected override void OnRender(WM.DrawingContext dc)
         {
-            base.OnParentChanged(e);
-            if (Parent != null) BackColor = Parent.BackColor;
+            dc.DrawRectangle(WM.Brushes.Transparent, null, new W.Rect(0, 0, ActualWidth, ActualHeight));   // whole area hit-testable
+            try { TextRenderer.PixelsPerDip = WM.VisualTreeHelper.GetDpi(this).PixelsPerDip; } catch { }
+            var g = new Graphics(dc, ActualWidth, ActualHeight);
+            try { OnPaint(new PaintEventArgs(g, ClientRectangle)); }
+            finally { g.End(); }
         }
-        protected override void OnTextChanged(EventArgs e)
-        {
-            base.OnTextChanged(e);
-            Invalidate();
-        }
-        protected static Graphics Prep(PaintEventArgs e)
-        {
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            return e.Graphics;
-        }
-        protected static void DrawT(Graphics g, string s, Font f, Rectangle r, Color c, TextFormatFlags flags)
-        {
-            TextRenderer.DrawText(g, s, f, r, c, flags | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-        }
+        protected virtual void OnPaint(PaintEventArgs e) { }
+        protected static Graphics Prep(PaintEventArgs e) { return e.Graphics; }
+        protected static void DrawT(Graphics g, string s, Font f, Rectangle r, Color c, TextFormatFlags flags) { g.Text(s, f, r, c, flags); }
+        protected static void DrawT(Graphics g, string s, Font f, RectangleF r, Color c, TextFormatFlags flags) { g.Text(s, f, r, c, flags); }
         protected const TextFormatFlags LeftMid = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
         protected const TextFormatFlags CenterMid = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
         protected const TextFormatFlags RightMid = TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
-    }
 
-    public static class LayoutUtil
-    {
-        // Control.Visible is false for every child until the parent form is shown; read the control's own flag instead.
-        static readonly System.Reflection.MethodInfo getState = typeof(Control).GetMethod("GetState",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new[] { typeof(int) }, null);
-        public static bool Shown(Control c)
+        // ---- WinForms-shaped input
+        public event EventHandler Click;
+        public event EventHandler<MouseEventArgs> MouseClick;
+        protected virtual void OnClick(EventArgs e) { if (Click != null) Click(this, e); }
+        protected virtual void OnMouseClick(MouseEventArgs e) { if (MouseClick != null) MouseClick(this, e); }
+        protected virtual void OnMouseDown(MouseEventArgs e) { }
+        protected virtual void OnMouseUp(MouseEventArgs e) { }
+        protected virtual void OnMouseMove(MouseEventArgs e) { }
+        protected virtual void OnMouseDoubleClick(MouseEventArgs e) { }
+        protected virtual void OnMouseWheel(MouseEventArgs e) { }
+        protected virtual void OnMouseEnter(EventArgs e) { }
+        protected virtual void OnMouseLeave(EventArgs e) { }
+        protected virtual void OnEnabledChanged(EventArgs e) { }
+
+        MouseEventArgs Args(WI.MouseEventArgs e, MouseButtons b)
         {
-            if (getState == null) return c.Visible;
-            try { return (bool)getState.Invoke(c, new object[] { 2 }); } catch { return c.Visible; }
+            var p = e.GetPosition(this);
+            return new MouseEventArgs { X = (int)Math.Floor(p.X), Y = (int)Math.Floor(p.Y), Button = b };
         }
+        static MouseButtons Btn(WI.MouseButton b) { return b == WI.MouseButton.Left ? MouseButtons.Left : b == WI.MouseButton.Right ? MouseButtons.Right : b == WI.MouseButton.Middle ? MouseButtons.Middle : b == WI.MouseButton.XButton1 ? MouseButtons.XButton1 : b == WI.MouseButton.XButton2 ? MouseButtons.XButton2 : MouseButtons.None; }
+
+        protected override void OnMouseDown(WI.MouseButtonEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (!IsEnabled) return;
+            var a = Args(e, Btn(e.ChangedButton)); a.Clicks = e.ClickCount;
+            if (Focusable) Focus();
+            OnMouseDown(a);
+            if (e.ChangedButton == WI.MouseButton.Left && e.ClickCount == 2) OnMouseDoubleClick(a);
+            downIn = true;
+            if (a.Handled) e.Handled = true;
+        }
+        protected override void OnMouseUp(WI.MouseButtonEventArgs e)
+        {
+            base.OnMouseUp(e);
+            var a = Args(e, Btn(e.ChangedButton));
+            OnMouseUp(a);
+            bool inside = a.X >= 0 && a.Y >= 0 && a.X < ActualWidth && a.Y < ActualHeight;
+            if (downIn && inside && IsEnabled)
+            {
+                OnMouseClick(a);
+                if (e.ChangedButton == WI.MouseButton.Left) OnClick(EventArgs.Empty);
+            }
+            downIn = false;
+        }
+        protected override void OnMouseMove(WI.MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            OnMouseMove(Args(e, e.LeftButton == WI.MouseButtonState.Pressed ? MouseButtons.Left : MouseButtons.None));
+        }
+        protected override void OnMouseEnter(WI.MouseEventArgs e) { base.OnMouseEnter(e); hoverIn = true; OnMouseEnter(EventArgs.Empty); }
+        protected override void OnMouseLeave(WI.MouseEventArgs e) { base.OnMouseLeave(e); hoverIn = false; downIn = false; OnMouseLeave(EventArgs.Empty); }
+        protected override void OnMouseWheel(WI.MouseWheelEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            var a = Args(e, MouseButtons.None); a.Delta = e.Delta;
+            OnMouseWheel(a);
+            if (a.Handled) e.Handled = true;
+        }
+        protected bool Hovered { get { return hoverIn; } }
     }
 
     // ---------- Layout containers ----------
-    public class Stack : Panel, IThemed, IAutoHeight
+    /// <summary>Vertical stack: Pad around, Gap between visible children. Card = Fluent card (rounded, card fill and stroke).</summary>
+    public class Stack : WC.Panel, IThemed, IAutoHeight, IFx
     {
         public int Pad = 0, Gap = 10;
         public bool Card, Scrolls;
         public Func<Color> Bg;
+        public readonly CtlList Controls;
+        public event EventHandler<ControlEventArgs> ControlAdded;
 
         public Stack()
         {
-            DoubleBuffered = true;
-            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+            Controls = new CtlList(Children, c => { if (ControlAdded != null) ControlAdded(this, new ControlEventArgs(c)); });
+            UseLayoutRounding = true;
         }
 
-        public void ApplyTheme()
+        public bool AutoScrollEnabled { set { Scrolls = value; } }
+        public bool Visible { get { return Visibility == W.Visibility.Visible; } set { this.SetVisible(value); } }
+        public bool Enabled { get { return IsEnabled; } set { IsEnabled = value; } }
+        public void ApplyTheme() { InvalidateVisual(); }
+        public void Invalidate() { InvalidateVisual(); }
+        public void PerformLayout() { InvalidateMeasure(); }
+
+        public bool IsDisposed { get; private set; }
+        public event EventHandler Disposed;
+        public void Dispose()
         {
-            BackColor = Card ? Theme.P.Surface : (Bg != null ? Bg() : (Parent != null ? Parent.BackColor : Theme.P.Back));
-            if (Scrolls && IsHandleCreated)
-                Native.SetWindowTheme(Handle, Theme.P.Dark ? "DarkMode_Explorer" : "Explorer", null);
+            if (IsDisposed) return;
+            IsDisposed = true;
+            foreach (var c in Controls.ToList()) Life.DisposeTree(c);
+            if (Disposed != null) Disposed(this, EventArgs.Empty);
         }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            if (Scrolls) Native.SetWindowTheme(Handle, Theme.P.Dark ? "DarkMode_Explorer" : "Explorer", null);
-        }
-
-        public bool AutoScrollEnabled { set { Scrolls = value; AutoScroll = value; } }
 
         public int HeightFor(int width)
         {
-            int pad = Theme.Dp(Pad), gap = Theme.Dp(Gap), w = width - pad * 2, y = pad, n = 0;
-            foreach (Control c in Controls)
-            {
-                if (!LayoutUtil.Shown(c)) continue;
-                var ah = c as IAutoHeight;
-                y += (ah != null ? ah.HeightFor(w) : c.Height) + gap;
-                n++;
-            }
-            if (n > 0) y -= gap;
-            return y + pad;
+            Measure(new W.Size(Math.Max(1, width), double.PositiveInfinity));
+            return (int)Math.Ceiling(DesiredSize.Height);
         }
 
-        protected override void OnLayout(LayoutEventArgs e)
+        protected override W.Size MeasureOverride(W.Size avail)
         {
-            int pad = Theme.Dp(Pad), gap = Theme.Dp(Gap);
-            int w = ClientSize.Width - pad * 2;
-            int y = pad + AutoScrollPosition.Y, n = 0;
-            foreach (Control c in Controls)
+            double pad = Pad, gap = Gap;
+            double w = double.IsInfinity(avail.Width) ? double.PositiveInfinity : Math.Max(0, avail.Width - pad * 2);
+            double y = pad, maxW = 0; int n = 0;
+            foreach (W.UIElement c in Children)
             {
-                if (!LayoutUtil.Shown(c)) continue;
-                var ah = c as IAutoHeight;
-                int h = ah != null ? ah.HeightFor(w) : c.Height;
-                c.SetBounds(pad, y, Math.Max(10, w), h);
-                y += h + gap; n++;
+                if (c.Visibility == W.Visibility.Collapsed) continue;
+                c.Measure(new W.Size(w, double.PositiveInfinity));
+                y += c.DesiredSize.Height + gap; n++;
+                maxW = Math.Max(maxW, c.DesiredSize.Width);
             }
             if (n > 0) y -= gap;
-            if (Scrolls)
-            {
-                AutoScrollMinSize = new Size(0, y - AutoScrollPosition.Y + pad);
-                base.OnLayout(e);   // lets ScrollableControl show/hide the scrollbar
-            }
+            return new W.Size(double.IsInfinity(avail.Width) ? maxW + pad * 2 : avail.Width, y + pad);
         }
 
-        protected override void OnPaintBackground(PaintEventArgs e)
+        protected override W.Size ArrangeOverride(W.Size fin)
         {
-            if (!Card) { base.OnPaintBackground(e); return; }
-            var g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : Theme.P.Back);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Theme.FillRound(g, Theme.P.Surface, r, Theme.Dpf(10));
-            Theme.DrawRound(g, Theme.P.Border, r, Theme.Dpf(10));
+            double pad = Pad, gap = Gap, w = Math.Max(0, fin.Width - pad * 2), y = pad;
+            foreach (W.UIElement c in Children)
+            {
+                if (c.Visibility == W.Visibility.Collapsed) continue;
+                double h = c.DesiredSize.Height;
+                c.Arrange(new W.Rect(pad, y, w, h));
+                y += h + gap;
+            }
+            return fin;
+        }
+
+        protected override void OnRender(WM.DrawingContext dc)
+        {
+            if (Card)
+            {
+                var r = new W.Rect(0.5, 0.5, Math.Max(0, ActualWidth - 1), Math.Max(0, ActualHeight - 1));
+                var pen = new WM.Pen(Fluent.Br("B.CardStroke") ?? Theme.P.Border.Brush(), 1); pen.Freeze();
+                dc.DrawRoundedRectangle(Theme.P.Surface.Brush(), pen, r, 8, 8);
+            }
+            else if (Bg != null) dc.DrawRectangle(Bg().Brush(), null, new W.Rect(0, 0, ActualWidth, ActualHeight));
         }
 
         public void ClearAll()
         {
-            var list = Controls.Cast<Control>().ToList();
-            Controls.Clear();
-            foreach (var c in list) c.Dispose();
-            if (Scrolls) AutoScrollPosition = new Point(0, 0);
+            var list = Controls.ToList();
+            Children.Clear();
+            foreach (var c in list) Life.DisposeTree(c);
         }
     }
 
-    /// <summary>Horizontal row. Width per child in dp, -1 = fill.</summary>
-    public class Row : Panel, IThemed, IAutoHeight
+    public class ControlEventArgs : EventArgs { public readonly Control Control; public ControlEventArgs(Control c) { Control = c; } }
+
+    /// <summary>Horizontal row. Width per child in px, -1 = fill. Buttons wider than 40 px size to their content.</summary>
+    public class Row : WC.Panel, IThemed, IAutoHeight, IFx
     {
-        public int Gap = 8, MinHeight = 34;
-        readonly Dictionary<Control, int> widths = new Dictionary<Control, int>();
+        public int Gap = 8;
+        public new int MinHeight = 34;
+        readonly Dictionary<W.UIElement, int> widths = new Dictionary<W.UIElement, int>();
+        readonly Dictionary<W.UIElement, double> laid = new Dictionary<W.UIElement, double>();
+        public readonly CtlList Controls;
+        public Row() { Controls = new CtlList(Children, null); }
 
-        public Row() { DoubleBuffered = true; }
-        public void ApplyTheme() { if (Parent != null) BackColor = Parent.BackColor; }
-
-        public Row Add(Control c, int widthDp)
+        public Row Add(W.UIElement c, int widthDp)
         {
             widths[c] = widthDp;
             Controls.Add(c);
             return this;
         }
-
-        int[] Widths(int total)
+        public bool Visible { get { return Visibility == W.Visibility.Visible; } set { this.SetVisible(value); } }
+        public bool Enabled { get { return IsEnabled; } set { IsEnabled = value; } }
+        public void ApplyTheme() { }
+        public void PerformLayout() { InvalidateMeasure(); }
+        public bool IsDisposed { get; private set; }
+        public event EventHandler Disposed;
+        public void Dispose()
         {
-            var vis = Controls.Cast<Control>().Where(c => LayoutUtil.Shown(c)).ToList();
-            int gap = Theme.Dp(Gap), fixedSum = 0, fills = 0;
-            foreach (var c in vis)
-            {
-                int w; widths.TryGetValue(c, out w);
-                if (w < 0) fills++; else fixedSum += Theme.Dp(w);
-            }
-            int rest = Math.Max(0, total - fixedSum - gap * Math.Max(0, vis.Count - 1));
-            var res = new int[vis.Count];
-            for (int i = 0; i < vis.Count; i++)
-            {
-                int w; widths.TryGetValue(vis[i], out w);
-                res[i] = w < 0 ? (fills > 0 ? rest / fills : 0) : Theme.Dp(w);
-            }
-            return res;
+            if (IsDisposed) return;
+            IsDisposed = true;
+            foreach (var c in Controls.ToList()) Life.DisposeTree(c);
+            if (Disposed != null) Disposed(this, EventArgs.Empty);
+        }
+
+        static bool IsSpacer(W.UIElement c) { var p = c as Ui.Panel; return p != null && !p.HasHeight; }
+        bool Auto(W.UIElement c, int spec)
+        {
+            var fb = c as FlatButton;
+            if (fb != null) return spec > 0 && !fb.IconOnly && !string.IsNullOrEmpty(fb.Text);   // buttons size to their label
+            return spec > 40 && c is Toggle;
         }
 
         public int HeightFor(int width)
         {
-            var vis = Controls.Cast<Control>().Where(c => LayoutUtil.Shown(c)).ToList();
-            var ws = Widths(width);
-            int h = Theme.Dp(MinHeight);
-            for (int i = 0; i < vis.Count; i++)
-            {
-                if (IsSpacer(vis[i])) continue;
-                var ah = vis[i] as IAutoHeight;
-                h = Math.Max(h, ah != null ? ah.HeightFor(ws[i]) : vis[i].Height);
-            }
-            return h;
+            Measure(new W.Size(Math.Max(1, width), double.PositiveInfinity));
+            return (int)Math.Ceiling(DesiredSize.Height);
         }
 
-        static bool IsSpacer(Control c) { return c.GetType() == typeof(Panel) && c.Controls.Count == 0; }
-
-        protected override void OnLayout(LayoutEventArgs e)
+        protected override W.Size MeasureOverride(W.Size avail)
         {
-            var vis = Controls.Cast<Control>().Where(c => LayoutUtil.Shown(c)).ToList();
-            var ws = Widths(ClientSize.Width);
-            int x = 0, gap = Theme.Dp(Gap);
-            for (int i = 0; i < vis.Count; i++)
+            var vis = Children.Cast<W.UIElement>().Where(c => c.Visibility != W.Visibility.Collapsed).ToList();
+            double total = avail.Width, fixedSum = 0; int fills = 0;
+            laid.Clear();
+            foreach (var c in vis)
             {
-                var ah = vis[i] as IAutoHeight;
-                int h = ah != null ? Math.Min(Height, ah.HeightFor(ws[i])) : vis[i].Height;
-                vis[i].SetBounds(x, (Height - h) / 2, ws[i], h);
-                x += ws[i] + gap;
+                int spec; widths.TryGetValue(c, out spec);
+                if (spec < 0) { fills++; continue; }
+                double w;
+                if (Auto(c, spec)) { c.Measure(new W.Size(double.PositiveInfinity, double.PositiveInfinity)); w = Math.Ceiling(c.DesiredSize.Width); }
+                else w = spec;
+                laid[c] = w; fixedSum += w;
             }
+            double gaps = Gap * Math.Max(0, vis.Count - 1);
+            double rest = double.IsInfinity(total) ? 200 * fills : Math.Max(0, total - fixedSum - gaps);
+            double h = MinHeight;
+            foreach (var c in vis)
+            {
+                if (!laid.ContainsKey(c)) laid[c] = fills > 0 ? Math.Floor(rest / fills) : 0;
+                int sp; widths.TryGetValue(c, out sp);
+                // auto-sized children keep an unbounded constraint, so a later growth of their content reaches this row
+                if (Auto(c, sp)) c.Measure(new W.Size(double.PositiveInfinity, double.PositiveInfinity));
+                else c.Measure(new W.Size(laid[c], double.PositiveInfinity));
+                if (!IsSpacer(c)) h = Math.Max(h, c.DesiredSize.Height);
+            }
+            return new W.Size(double.IsInfinity(total) ? fixedSum + gaps + rest : total, h);
+        }
+
+        protected override W.Size ArrangeOverride(W.Size fin)
+        {
+            double x = 0;
+            foreach (W.UIElement c in Children)
+            {
+                if (c.Visibility == W.Visibility.Collapsed) continue;
+                double w; if (!laid.TryGetValue(c, out w)) w = 0;
+                double h = Math.Min(fin.Height, c.DesiredSize.Height);
+                c.Arrange(new W.Rect(x, Math.Round((fin.Height - h) / 2), w, h));
+                x += w + Gap;
+            }
+            return fin;
         }
     }
 
-    public class TileGrid : Panel, IThemed, IAutoHeight
+    /// <summary>Uniform grid of tiles: as many columns of at least MinTile px as fit.</summary>
+    public class TileGrid : WC.Panel, IThemed, IAutoHeight, IFx
     {
-        public int MinTile = 180, TileH = 96, Gap = 10;
-        public TileGrid() { DoubleBuffered = true; }
-        public void ApplyTheme() { if (Parent != null) BackColor = Parent.BackColor; }
+        public int MinTile = 180, TileH = 96, Gap = 8;
+        public readonly CtlList Controls;
+        public TileGrid() { Controls = new CtlList(Children, null); }
+        public bool Visible { get { return Visibility == W.Visibility.Visible; } set { this.SetVisible(value); } }
+        public void ApplyTheme() { }
+        public bool IsDisposed { get; private set; }
+        public void Dispose() { if (IsDisposed) return; IsDisposed = true; foreach (var c in Controls.ToList()) Life.DisposeTree(c); }
 
-        int Cols(int w)
-        {
-            int min = Theme.Dp(MinTile), gap = Theme.Dp(Gap);
-            return Math.Max(1, Math.Min(Controls.Count, (w + gap) / (min + gap)));
-        }
+        int Cols(double w) { return Math.Max(1, Math.Min(Math.Max(1, Children.Count), (int)((w + Gap) / (MinTile + Gap)))); }
         public int HeightFor(int width)
         {
-            int n = Controls.Count; if (n == 0) return 0;
+            int n = Children.Count; if (n == 0) return 0;
             int cols = Cols(width), rows = (n + cols - 1) / cols;
-            return rows * Theme.Dp(TileH) + (rows - 1) * Theme.Dp(Gap);
+            return rows * TileH + (rows - 1) * Gap;
         }
-        protected override void OnLayout(LayoutEventArgs e)
+        protected override W.Size MeasureOverride(W.Size avail)
         {
-            int n = Controls.Count; if (n == 0) return;
-            int gap = Theme.Dp(Gap), cols = Cols(ClientSize.Width), th = Theme.Dp(TileH);
-            int tw = (ClientSize.Width - gap * (cols - 1)) / cols;
-            for (int i = 0; i < n; i++)
-                Controls[i].SetBounds((i % cols) * (tw + gap), (i / cols) * (th + gap), tw, th);
+            double w = double.IsInfinity(avail.Width) ? MinTile * 3 : avail.Width;
+            int cols = Cols(w);
+            double tw = (w - Gap * (cols - 1)) / cols;
+            foreach (W.UIElement c in Children) { var fe = c as W.FrameworkElement; if (fe != null && fe.Height != TileH) fe.Height = TileH; c.Measure(new W.Size(tw, TileH)); }
+            return new W.Size(w, HeightFor((int)w));
+        }
+        protected override W.Size ArrangeOverride(W.Size fin)
+        {
+            int n = Children.Count; if (n == 0) return fin;
+            int cols = Cols(fin.Width);
+            double tw = (fin.Width - Gap * (cols - 1)) / cols;
+            for (int i = 0; i < n; i++) Children[i].Arrange(new W.Rect((i % cols) * (tw + Gap), (i / cols) * (TileH + Gap), tw, TileH));
+            return fin;
         }
     }
 
     // ---------- Text ----------
     public enum TStyle { Body, Muted, Small, Bold, Section, Title, Subtitle, Mono }
 
-    public class TextBlock : FxControl, IAutoHeight
+    /// <summary>Text with the Fluent type ramp: Title 28, Section 16 semibold, Body 14, Muted 13 / Small 12 in the secondary colour.</summary>
+    public class TextBlock : WC.TextBlock, IFx, IAutoHeight
     {
-        public TStyle Style;
-        public Func<Color> ColorFn;
-        public bool Single;
+        TStyle style;
+        Func<Color> colorFn;
+        bool single;
 
         public TextBlock(string text, TStyle style = TStyle.Body)
         {
-            Text = text; Style = style;
+            Text = text ?? "";
+            Style = style;
         }
 
-        Font F
+        public new TStyle Style
         {
-            get
+            get { return style; }
+            set
             {
-                switch (Style)
+                style = value;
+                switch (value)
                 {
-                    case TStyle.Small: return Theme.Small;
-                    case TStyle.Bold: return Theme.Bold;
-                    case TStyle.Section: return Theme.Section;
-                    case TStyle.Title: return Theme.Title;
-                    case TStyle.Subtitle: return Theme.Subtitle;
-                    case TStyle.Mono: return Theme.Mono;
-                    default: return Theme.Body;
+                    case TStyle.Small: FontSize = 12; break;
+                    case TStyle.Muted: FontSize = 13; break;
+                    case TStyle.Bold: FontSize = 14; FontWeight = W.FontWeights.SemiBold; break;
+                    case TStyle.Section: FontSize = 16; FontWeight = W.FontWeights.SemiBold; break;
+                    case TStyle.Title: FontSize = 28; FontWeight = W.FontWeights.SemiBold; FontFamily = Fluent.Display; break;
+                    case TStyle.Subtitle: FontSize = 14; break;
+                    case TStyle.Mono: FontSize = 13; FontFamily = Fluent.Mono; break;
+                    default: FontSize = 14; break;
                 }
+                if (style != TStyle.Title && style != TStyle.Mono) FontFamily = Fluent.Ui;
+                if (style != TStyle.Bold && style != TStyle.Section && style != TStyle.Title) FontWeight = W.FontWeights.Normal;
+                Recolor();
+                TextWrapping = single ? W.TextWrapping.NoWrap : W.TextWrapping.Wrap;
             }
         }
-        Color C
+        public Func<Color> ColorFn { get { return colorFn; } set { colorFn = value; Recolor(); } }
+        public bool Single
         {
-            get
-            {
-                if (ColorFn != null) return ColorFn();
-                return (Style == TStyle.Muted || Style == TStyle.Small || Style == TStyle.Subtitle) ? Theme.P.Muted : Theme.P.Text;
-            }
+            get { return single; }
+            set { single = value; TextWrapping = value ? W.TextWrapping.NoWrap : W.TextWrapping.Wrap; TextTrimming = value ? W.TextTrimming.CharacterEllipsis : W.TextTrimming.None; }
         }
-        TextFormatFlags Flags
+        void Recolor()
         {
-            get
-            {
-                return Single ? (TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding)
-                              : (TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
-            }
+            if (colorFn != null) { Foreground = colorFn().Brush(); return; }
+            SetResourceReference(ForegroundProperty, style == TStyle.Muted || style == TStyle.Small || style == TStyle.Subtitle ? "B.Text2" : "B.Text");
         }
-
-        public int HeightFor(int width)
-        {
-            if (string.IsNullOrEmpty(Text)) return 0;
-            var s = TextRenderer.MeasureText(Text, F, new Size(Math.Max(1, width), 100000), Flags);
-            return s.Height + Theme.Dp(2);
-        }
-
-        protected override void OnTextChanged(EventArgs e)
-        {
-            base.OnTextChanged(e);
-            Invalidate();
-            if (Parent != null) Parent.PerformLayout();
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            TextRenderer.DrawText(e.Graphics, Text, F, ClientRectangle, C, Flags | TextFormatFlags.Left | TextFormatFlags.Top);
-        }
+        public new string Text { get { return base.Text; } set { base.Text = value ?? ""; } }
+        public bool Visible { get { return Visibility == W.Visibility.Visible; } set { this.SetVisible(value); } }
+        public bool Enabled { get { return IsEnabled; } set { IsEnabled = value; } }
+        public void Invalidate() { Recolor(); }
+        public object Tag2;
+        public int HeightFor(int width) { Measure(new W.Size(Math.Max(1, width), double.PositiveInfinity)); return (int)Math.Ceiling(DesiredSize.Height); }
+        public bool IsDisposed { get; private set; }
+        public event EventHandler Disposed;
+        public void Dispose() { if (IsDisposed) return; IsDisposed = true; if (Disposed != null) Disposed(this, EventArgs.Empty); }
     }
 
     // ---------- Buttons ----------
     public enum BtnKind { Primary, Secondary, Danger, Ghost, Nav, Tab }
 
-    public class FlatButton : FxControl
+    /// <summary>Fluent button: Primary = accent, Secondary = standard, Ghost = subtle, Danger = red; Nav / Tab for menus.</summary>
+    public class FlatButton : WC.Button, IFx
     {
-        public BtnKind Kind;
-        public string Glyph;
-        public string Badge;
-        bool iconOnly;
-        public bool IconOnly { get { return iconOnly; } set { iconOnly = value; Invalidate(); } }
-        bool selected, hover, down;
-
-        public bool Selected { get { return selected; } set { selected = value; Invalidate(); } }
+        BtnKind kind;
+        string text, glyph, badge;
+        bool selected, iconOnly;
 
         public FlatButton(string text, BtnKind kind, string glyph = null)
         {
-            Text = text; Kind = kind; Glyph = glyph;
-            Height = Theme.Dp(kind == BtnKind.Nav ? 38 : 36);
-            Cursor = Cursors.Hand;
-            SetStyle(ControlStyles.Selectable, true);
-            TabStop = true;
+            this.text = text ?? ""; this.glyph = glyph; Kind = kind;
+            Build();
         }
+
+        public BtnKind Kind
+        {
+            get { return kind; }
+            set
+            {
+                kind = value;
+                string key = value == BtnKind.Primary ? "Accent" : value == BtnKind.Danger ? "Danger" : value == BtnKind.Ghost ? "Subtle"
+                           : value == BtnKind.Nav ? "Nav" : value == BtnKind.Tab ? "Tab" : null;
+                if (key == null) SetResourceReference(StyleProperty, typeof(WC.Button)); else Style = Fluent.St(key);
+                Build();
+            }
+        }
+        public string Text { get { return text; } set { text = value ?? ""; Build(); } }
+        public string Glyph { get { return glyph; } set { glyph = value; Build(); } }
+        public string Badge { get { return badge; } set { badge = value; Build(); } }
+        public bool IconOnly { get { return iconOnly; } set { iconOnly = value; Build(); } }
+        public bool Selected { get { return selected; } set { selected = value; Tag = value ? "sel" : null; Build(); } }
+        public bool Visible { get { return Visibility == W.Visibility.Visible; } set { this.SetVisible(value); } }
+        public bool Enabled { get { return IsEnabled; } set { IsEnabled = value; } }
+        public void Invalidate() { InvalidateVisual(); }
+        public bool IsDisposed { get; private set; }
+        public event EventHandler Disposed;
+        public void Dispose() { if (IsDisposed) return; IsDisposed = true; if (Disposed != null) Disposed(this, EventArgs.Empty); }
 
         public int PreferredWidth()
         {
-            int w = TextRenderer.MeasureText(Text ?? "", Kind == BtnKind.Tab ? Theme.Bold : Theme.Body).Width + Theme.Dp(32);
-            if (Glyph != null) w += Theme.Dp(26);
-            return w;
+            Measure(new W.Size(double.PositiveInfinity, double.PositiveInfinity));
+            return (int)Math.Ceiling(DesiredSize.Width);
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
-        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
-        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
-        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
-        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-        protected override void OnKeyDown(KeyEventArgs e)
+        void Build()
         {
-            base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) OnClick(EventArgs.Empty);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = Prep(e);
-            var P = Theme.P;
-            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            float rad = Theme.Dpf(8);
-            Color bg = Color.Empty, fg = P.Text, border = Color.Empty;
-
-            switch (Kind)
+            if (kind == BtnKind.Nav)
             {
-                case BtnKind.Primary:
-                    bg = down ? Theme.Mix(P.Accent, Color.Black, .12f) : hover ? P.AccentHover : P.Accent; fg = P.AccentText; border = Theme.Mix(P.Accent, Color.Black, .22f); break;
-                case BtnKind.Danger:
-                    bg = down ? Theme.Mix(P.Danger, Color.Black, .15f) : hover ? Theme.Mix(P.Danger, Color.White, .1f) : P.Danger; fg = Color.White; border = Theme.Mix(P.Danger, Color.Black, .22f); break;
-                case BtnKind.Secondary:
-                    bg = hover ? Theme.Mix(P.Surface2, P.Text, .06f) : P.Surface2; border = hover ? Theme.Mix(P.Border, P.Text, .25f) : P.Border; break;
-                case BtnKind.Ghost:
-                    if (hover) bg = P.Surface2; border = hover ? Theme.Mix(P.Border, P.Text, .25f) : P.Border; break;
-                case BtnKind.Nav:
-                    if (selected) bg = Theme.Mix(BackColor, P.Accent, P.Dark ? .16f : .12f);
-                    else if (hover) bg = Theme.Mix(BackColor, P.Text, .06f);
-                    fg = selected ? (P.Dark ? P.AccentHover : P.AccentHover) : P.Text; break;
-                case BtnKind.Tab:
-                    if (hover && !selected) bg = Theme.Mix(BackColor, P.Text, .05f);
-                    fg = selected ? P.Text : P.Muted; break;
-            }
-            if (!Enabled)
-            {
-                if (bg != Color.Empty) bg = Theme.Mix(bg, BackColor, .55f);
-                fg = Theme.Mix(fg, BackColor, .5f);
-            }
-            if (bg != Color.Empty) Theme.FillRound(g, bg, r, rad);
-            if (border != Color.Empty) Theme.DrawRound(g, border, r, rad);
-            if (Focused && ShowFocusCues) Theme.DrawRound(g, P.Accent, new RectangleF(1.5f, 1.5f, Width - 3.5f, Height - 3.5f), rad);
-
-            if (Kind == BtnKind.Nav && selected)
-                Theme.FillRound(g, P.Accent, new RectangleF(Theme.Dpf(2), Height / 2f - Theme.Dpf(9), Theme.Dpf(3), Theme.Dpf(18)), Theme.Dpf(2));
-            if (Kind == BtnKind.Tab && selected)
-                Theme.FillRound(g, P.Accent, new RectangleF(Theme.Dpf(10), Height - Theme.Dpf(3), Width - Theme.Dpf(20), Theme.Dpf(3)), Theme.Dpf(1.5f));
-
-            if (Glyph != null && string.IsNullOrEmpty(Text) && !iconOnly)
-            {   // icon-only button (refresh etc.): glyph exactly in the middle, no text gap
-                DrawT(g, Glyph, Theme.Glyph(11f), new Rectangle(0, 0, Width, Height), fg, CenterMid);
+                var g = new WC.Grid();
+                g.ColumnDefinitions.Add(new WC.ColumnDefinition { Width = W.GridLength.Auto });
+                g.ColumnDefinitions.Add(new WC.ColumnDefinition { Width = new W.GridLength(1, W.GridUnitType.Star) });
+                g.ColumnDefinitions.Add(new WC.ColumnDefinition { Width = W.GridLength.Auto });
+                if (!string.IsNullOrEmpty(glyph))
+                {
+                    var ic = U.Icon(glyph, 16, null);
+                    ic.Width = 20; ic.TextAlignment = W.TextAlignment.Center;
+                    g.Children.Add(ic);
+                }
+                if (!iconOnly)
+                {
+                    var t = new WC.TextBlock { Text = text, VerticalAlignment = W.VerticalAlignment.Center, TextTrimming = W.TextTrimming.CharacterEllipsis, Margin = new W.Thickness(14, 0, 6, 1) };
+                    WC.Grid.SetColumn(t, 1); g.Children.Add(t);
+                    if (!string.IsNullOrEmpty(badge))
+                    {
+                        var b = new WC.Border { CornerRadius = new W.CornerRadius(9), Padding = new W.Thickness(7, 0, 7, 1), MinWidth = 20, VerticalAlignment = W.VerticalAlignment.Center,
+                            Child = new WC.TextBlock { Text = badge, FontSize = 11, HorizontalAlignment = W.HorizontalAlignment.Center } };
+                        b.SetResourceReference(WC.Border.BackgroundProperty, "B.Ctl");
+                        ((WC.TextBlock)b.Child).SetResourceReference(WC.TextBlock.ForegroundProperty, "B.Text2");
+                        WC.Grid.SetColumn(b, 2); g.Children.Add(b);
+                    }
+                }
+                Content = g;
                 return;
             }
-            if (iconOnly && Glyph != null)
-            {
-                Color gc = (Kind == BtnKind.Nav && selected) ? P.Accent : fg;
-                DrawT(g, Glyph, Theme.Glyph(12f), new Rectangle(0, 0, Width, Height), gc, CenterMid);
+            if (kind == BtnKind.Tab)
+            {   // the selected tab turns semibold: reserve the bold width so the label never gets cut
+                var g = new WC.Grid();
+                g.Children.Add(new WC.TextBlock { Text = text, FontWeight = W.FontWeights.SemiBold, Visibility = W.Visibility.Hidden });
+                g.Children.Add(new WC.TextBlock { Text = text, HorizontalAlignment = W.HorizontalAlignment.Center });
+                Content = g;
                 return;
             }
-            bool left = Kind == BtnKind.Nav;
-            var font = Kind == BtnKind.Tab ? Theme.Bold : (Kind == BtnKind.Nav && selected ? Theme.Bold : Theme.Body);
-            int gsz = Theme.Dp(16);
-            int textW = TextRenderer.MeasureText(Text ?? "", font).Width;
-            int contentW = textW + (Glyph != null ? gsz + Theme.Dp(10) : 0);
-            int x = left ? Theme.Dp(14) : (Width - contentW) / 2;
-            if (Glyph != null)
-            {
-                var gr = new Rectangle(x, 0, gsz + Theme.Dp(2), Height);
-                Color gc = (Kind == BtnKind.Nav && selected) ? P.Accent : fg;
-                DrawT(g,Glyph, Theme.Glyph(11f), gr, gc, CenterMid);
-                x += gsz + Theme.Dp(10);
-            }
-            int right = Width - Theme.Dp(10);
-            if (!string.IsNullOrEmpty(Badge))
-            {
-                int bw = TextRenderer.MeasureText(Badge, Theme.Small).Width + Theme.Dp(12);
-                var br = new RectangleF(right - bw, Height / 2f - Theme.Dpf(10), bw, Theme.Dpf(20));
-                Theme.FillRound(g, selected ? Theme.Mix(BackColor, P.Accent, .25f) : Theme.Mix(BackColor, P.Text, .08f), br, Theme.Dpf(10));
-                DrawT(g,Badge, Theme.Small, Rectangle.Round(br), selected ? P.Text : P.Muted, CenterMid);
-                right -= bw + Theme.Dp(6);
-            }
-            DrawT(g,Text, font, new Rectangle(x, 0, Math.Max(0, right - x + (left ? 0 : Theme.Dp(10))), Height), fg, left ? LeftMid : LeftMid);
+            Content = U.Content(iconOnly ? null : text, glyph, string.IsNullOrEmpty(text) || iconOnly ? 15 : 14);
+            if (string.IsNullOrEmpty(text) && !string.IsNullOrEmpty(glyph)) { Padding = new W.Thickness(8, 6, 8, 6); MinWidth = 32; }
         }
     }
 
     // ---------- Toggle switch ----------
-    public class Toggle : FxControl
+    /// <summary>Fluent toggle switch with the label on the right.</summary>
+    public class Toggle : WC.CheckBox, IFx
     {
-        bool on, hover;
         public string Hint;
         public event EventHandler CheckedChanged;
-        public bool Checked
-        {
-            get { return on; }
-            set { if (on != value) { on = value; Invalidate(); if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); } }
-        }
+        bool quiet;
         public Toggle(string text, bool value)
         {
-            Text = text; on = value; Height = Theme.Dp(34); Cursor = Cursors.Hand;
-            SetStyle(ControlStyles.Selectable, true); TabStop = true;
+            Style = Fluent.St("SwitchL");
+            quiet = true; IsChecked = value; quiet = false;
+            Text = text;
+            MinHeight = 32;
+            VerticalContentAlignment = W.VerticalAlignment.Center;
         }
-        protected override void OnClick(EventArgs e) { base.OnClick(e); if (Enabled) Checked = !Checked; }
-        protected override void OnKeyDown(KeyEventArgs e) { base.OnKeyDown(e); if (e.KeyCode == Keys.Space) Checked = !Checked; }
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = Prep(e); var P = Theme.P;
-            float w = Theme.Dpf(40), h = Theme.Dpf(20);
-            var r = new RectangleF(1, (Height - h) / 2f, w, h);
-            Color track = on ? P.Accent : (hover ? Theme.Mix(P.Surface2, P.Text, .12f) : Theme.Mix(P.Surface2, P.Text, .06f));
-            if (!Enabled) track = Theme.Mix(track, BackColor, .5f);
-            Theme.FillRound(g, track, r, h / 2);
-            if (!on) Theme.DrawRound(g, P.Border, r, h / 2);
-            float k = h - Theme.Dpf(8);
-            float kx = on ? r.Right - k - Theme.Dpf(4) : r.X + Theme.Dpf(4);
-            using (var b = new SolidBrush(on ? Color.White : P.Muted)) g.FillEllipse(b, kx, r.Y + Theme.Dpf(4), k, k);
-            var tc = Enabled ? P.Text : P.Muted;
-            DrawT(g,Text, Theme.Body, new Rectangle((int)(w + Theme.Dp(12)), 0, Width - (int)w - Theme.Dp(12), Height), tc, LeftMid);
-            if (Focused && ShowFocusCues) Theme.DrawRound(g, P.Accent, new RectangleF(r.X - 2, r.Y - 2, r.Width + 3, r.Height + 3), h / 2 + 2);
-        }
+        public new bool Checked { get { return IsChecked == true; } set { IsChecked = value; } }
+        public string Text { get { var t = Content as WC.TextBlock; return t != null ? t.Text : ""; } set { Content = new WC.TextBlock { Text = value ?? "", TextWrapping = W.TextWrapping.Wrap }; } }
+        protected override void OnChecked(W.RoutedEventArgs e) { base.OnChecked(e); if (!quiet && CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); }
+        protected override void OnUnchecked(W.RoutedEventArgs e) { base.OnUnchecked(e); if (!quiet && CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); }
+        public bool Visible { get { return Visibility == W.Visibility.Visible; } set { this.SetVisible(value); } }
+        public bool Enabled { get { return IsEnabled; } set { IsEnabled = value; } }
+        public void Invalidate() { InvalidateVisual(); }
+        public bool IsDisposed { get; private set; }
+        public void Dispose() { IsDisposed = true; }
     }
 
     // ---------- Slider ----------
-    public class Slider : FxControl
+    /// <summary>Fluent slider with integer (long) values and a Step.</summary>
+    public class Slider : WC.Slider, IFx
     {
-        long min = 0, max = 100, val = 0;
-        public long Step = 1;
-        bool drag, hover;
-        public event EventHandler ValueChanged;
-
-        public Slider() { Height = Theme.Dp(26); Cursor = Cursors.Hand; SetStyle(ControlStyles.Selectable, true); TabStop = true; }
-
-        public long Minimum { get { return min; } set { min = value; if (max < min) max = min; Invalidate(); } }
-        public long Maximum { get { return max; } set { max = Math.Max(min, value); Invalidate(); } }
-        public long Value
+        long step = 1;
+        bool quiet;
+        public new event EventHandler ValueChanged;
+        public Slider()
         {
-            get { return val; }
-            set
-            {
-                long v = Math.Max(min, Math.Min(max, value));
-                if (v == val) return;
-                val = v; Invalidate();
-                if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
-            }
+            Style = Fluent.St("FxSlider");
+            IsMoveToPointEnabled = true;
+            MinHeight = 28;
+            VerticalAlignment = W.VerticalAlignment.Center;
         }
+        public long Step { get { return step; } set { step = Math.Max(1, value); TickFrequency = step; IsSnapToTickEnabled = step > 1; SmallChange = step; LargeChange = step * 10; } }
+        public new long Minimum { get { return (long)base.Minimum; } set { base.Minimum = value; if (base.Maximum < value) base.Maximum = value; } }
+        public new long Maximum { get { return (long)base.Maximum; } set { base.Maximum = Math.Max(base.Minimum, value); } }
+        public new long Value { get { return (long)Math.Round(base.Value); } set { base.Value = Math.Max(base.Minimum, Math.Min(base.Maximum, value)); } }
         /// <summary>Sets the position without raising ValueChanged (for syncing from another input).</summary>
-        public void SetSilently(long v) { val = Math.Max(min, Math.Min(max, v)); Invalidate(); }
-
-        float Pad { get { return Theme.Dpf(9); } }
-        float Frac { get { return max > min ? (float)(val - min) / (max - min) : 0f; } }
-
-        void FromX(int x)
+        public void SetSilently(long v) { quiet = true; try { base.Value = Math.Max(base.Minimum, Math.Min(base.Maximum, v)); } finally { quiet = false; } }
+        protected override void OnValueChanged(double oldValue, double newValue)
         {
-            float f = Math.Max(0, Math.Min(1, (x - Pad) / Math.Max(1f, Width - Pad * 2)));
-            long v = min + (long)Math.Round(f * (max - min));
-            if (Step > 1) v = (long)Math.Round((double)v / Step) * Step;
-            Value = v;
+            base.OnValueChanged(oldValue, newValue);
+            if (!quiet && ValueChanged != null && Math.Round(oldValue) != Math.Round(newValue)) ValueChanged(this, EventArgs.Empty);
         }
-
-        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (!Enabled) return; Focus(); drag = true; FromX(e.X); }
-        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (drag) FromX(e.X); }
-        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); drag = false; Invalidate(); }
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
-        protected override void OnMouseWheel(MouseEventArgs e)
-        {
-            if (!Focused) { base.OnMouseWheel(e); return; }   // let the page scroll unless the slider is focused
-            Value += Math.Sign(e.Delta) * Math.Max(1, Step);
-        }
-        protected override bool IsInputKey(Keys k) { return k == Keys.Left || k == Keys.Right || base.IsInputKey(k); }
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            base.OnKeyDown(e);
-            long s = Math.Max(1, Step) * (e.Shift ? 10 : 1);
-            if (e.KeyCode == Keys.Left) Value -= s;
-            if (e.KeyCode == Keys.Right) Value += s;
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = Prep(e); var P = Theme.P;
-            float th = Theme.Dpf(4), cy = Height / 2f, w = Width - Pad * 2;
-            Color accent = Enabled ? P.Accent : P.Muted;
-            Theme.FillRound(g, Theme.Mix(P.Surface2, P.Text, .08f), new RectangleF(Pad, cy - th / 2, w, th), th / 2);
-            float x = Pad + w * Frac;
-            if (x > Pad) Theme.FillRound(g, accent, new RectangleF(Pad, cy - th / 2, x - Pad, th), th / 2);
-            float r = Theme.Dpf(drag || hover ? 8 : 7);
-            using (var b = new SolidBrush(accent)) g.FillEllipse(b, x - r, cy - r, r * 2, r * 2);
-            using (var b = new SolidBrush(P.Surface)) g.FillEllipse(b, x - r * .45f, cy - r * .45f, r * .9f, r * .9f);
-            if (Focused && ShowFocusCues)
-                using (var pen = new Pen(Theme.Mix(accent, BackColor, .5f), 2)) g.DrawEllipse(pen, x - r - 2, cy - r - 2, r * 2 + 4, r * 2 + 4);
-        }
+        public bool Visible { get { return Visibility == W.Visibility.Visible; } set { this.SetVisible(value); } }
+        public bool Enabled { get { return IsEnabled; } set { IsEnabled = value; } }
+        public void Invalidate() { }
+        public bool IsDisposed { get; private set; }
+        public void Dispose() { IsDisposed = true; }
     }
 
     // ---------- Combo ----------
-    public class ThemedCombo : ComboBox, IThemed
+    /// <summary>Fluent drop-down list with the WinForms ComboBox surface (Items.Add/AddRange, SelectedIndexChanged…).</summary>
+    public class ThemedCombo : WC.ComboBox, IFx
     {
+        public new readonly ComboItems Items;
+        public event EventHandler SelectedIndexChanged;
         public ThemedCombo(params string[] items)
         {
-            DropDownStyle = ComboBoxStyle.DropDownList;
-            FlatStyle = FlatStyle.Flat;
-            DrawMode = DrawMode.OwnerDrawFixed;
-            ItemHeight = Theme.Dp(24);
-            Font = Theme.Body;
-            Items.AddRange(items);
+            Items = new ComboItems(base.Items);
+            SetResourceReference(StyleProperty, typeof(WC.ComboBox));
+            foreach (var s in items) base.Items.Add(s);
+            MinHeight = 32;
+            VerticalAlignment = W.VerticalAlignment.Center;
         }
-        public void ApplyTheme() { BackColor = Theme.P.Surface2; ForeColor = Theme.P.Text; Invalidate(); if (popup != null) popup.Retheme(); }
-
-        // ---- pop-up list (ComboLBox): Windows erases it with the light window colour and draws a bare system frame before
-        // our items are painted (and the open animation captures that) — a white flash in the dark theme. The list window
-        // is subclassed: background and frame are always painted in theme colours, also inside WM_PRINT used by the animation.
-        [StructLayout(LayoutKind.Sequential)]
-        struct COMBOBOXINFO { public int cbSize; public RECT rcItem, rcButton; public int stateButton; public IntPtr hwndCombo, hwndItem, hwndList; }
-        [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
-        [DllImport("user32.dll")] static extern bool GetComboBoxInfo(IntPtr h, ref COMBOBOXINFO i);
-        [DllImport("user32.dll")] static extern IntPtr GetWindowDC(IntPtr h);
-        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
-        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
-        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string id);
-        PopupList popup;
-
-        public IntPtr ListHandle { get { return popup != null ? popup.Handle : IntPtr.Zero; } }
-
-        protected override void OnHandleCreated(EventArgs e)
+        protected override void OnSelectionChanged(WC.SelectionChangedEventArgs e)
         {
-            base.OnHandleCreated(e);
-            var ci = new COMBOBOXINFO(); ci.cbSize = Marshal.SizeOf(typeof(COMBOBOXINFO));
-            if (GetComboBoxInfo(Handle, ref ci) && ci.hwndList != IntPtr.Zero)
-            {
-                popup = new PopupList();
-                popup.AssignHandle(ci.hwndList);
-                popup.Retheme();
-            }
+            base.OnSelectionChanged(e);
+            if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
         }
-        protected override void OnHandleDestroyed(EventArgs e) { if (popup != null) { popup.ReleaseHandle(); popup = null; } base.OnHandleDestroyed(e); }
+        public bool DroppedDown { get { return IsDropDownOpen; } set { IsDropDownOpen = value; } }
+        public void BeginUpdate() { }
+        public void EndUpdate() { }
+        public bool Visible { get { return Visibility == W.Visibility.Visible; } set { this.SetVisible(value); } }
+        public bool Enabled { get { return IsEnabled; } set { IsEnabled = value; } }
+        public void Invalidate() { }
+        public bool IsDisposed { get; private set; }
+        public void Dispose() { IsDisposed = true; }
+        public Font Font { set { } }
 
-        sealed class PopupList : NativeWindow
+        public class ComboItems : IEnumerable<object>
         {
-            public void Retheme() { try { SetWindowTheme(Handle, Theme.P.Dark ? "DarkMode_Explorer" : "Explorer", null); } catch { } }
-
-            void Frame(IntPtr dc, int w, int h)
-            {
-                using (var g = Graphics.FromHdc(dc))
-                using (var pen = new Pen(Theme.P.Outline)) g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
-            }
-
-            protected override void WndProc(ref Message m)
-            {
-                switch (m.Msg)
-                {
-                    case 0x0014:   // WM_ERASEBKGND
-                        using (var g = Graphics.FromHdc(m.WParam))
-                        using (var b = new SolidBrush(Theme.P.Surface2)) g.FillRectangle(b, g.VisibleClipBounds);
-                        m.Result = (IntPtr)1;
-                        return;
-                    case 0x0085:   // WM_NCPAINT
-                    {
-                        RECT wr; GetWindowRect(Handle, out wr);
-                        IntPtr dc = GetWindowDC(Handle);
-                        try { Frame(dc, wr.r - wr.l, wr.b - wr.t); } finally { ReleaseDC(Handle, dc); }
-                        m.Result = IntPtr.Zero;
-                        return;
-                    }
-                    case 0x0317:   // WM_PRINT (drop-down animation): background, then the system print (items), then our frame over the system one
-                    {
-                        RECT wr; GetWindowRect(Handle, out wr);
-                        int w = wr.r - wr.l, h = wr.b - wr.t;
-                        using (var g = Graphics.FromHdc(m.WParam))
-                        using (var b = new SolidBrush(Theme.P.Surface2)) g.FillRectangle(b, 0, 0, w, h);
-                        base.WndProc(ref m);
-                        Frame(m.WParam, w, h);
-                        return;
-                    }
-                }
-                base.WndProc(ref m);
-            }
-        }
-
-        // Windows draws the drop-down button and border with light system colours even in Flat style, and repaints them
-        // on hover — painting our chrome over it afterwards made a light frame flash in the dark theme. The closed
-        // DropDownList is therefore painted entirely by us (double-buffered), the system paint is skipped.
-        [StructLayout(LayoutKind.Sequential)]
-        struct PAINTSTRUCT { public IntPtr hdc; public bool fErase; public int l, t, r, b; public bool fRestore, fIncUpdate;
-            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] rgbReserved; }
-        [DllImport("user32.dll")] static extern IntPtr BeginPaint(IntPtr hwnd, out PAINTSTRUCT ps);
-        [DllImport("user32.dll")] static extern bool EndPaint(IntPtr hwnd, ref PAINTSTRUCT ps);
-        bool hover;
-        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
-
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == 0x000F && DropDownStyle == ComboBoxStyle.DropDownList && IsHandleCreated)   // WM_PAINT
-            {
-                PAINTSTRUCT ps;
-                IntPtr hdc = BeginPaint(Handle, out ps);
-                try
-                {
-                    using (var g = Graphics.FromHdc(hdc))
-                    using (var buf = BufferedGraphicsManager.Current.Allocate(g, ClientRectangle))
-                    {
-                        PaintAll(buf.Graphics);
-                        buf.Render(g);
-                    }
-                }
-                finally { EndPaint(Handle, ref ps); }
-                m.Result = IntPtr.Zero;
-                return;
-            }
-            if ((m.Msg == 0x0317 || m.Msg == 0x0318) && DropDownStyle == ComboBoxStyle.DropDownList && m.WParam != IntPtr.Zero)   // WM_PRINT / WM_PRINTCLIENT (DrawToBitmap)
-            {
-                using (var g = Graphics.FromHdc(m.WParam)) PaintAll(g);
-                m.Result = IntPtr.Zero;
-                return;
-            }
-            if (m.Msg == 0x0014 && DropDownStyle == ComboBoxStyle.DropDownList) { m.Result = (IntPtr)1; return; }   // WM_ERASEBKGND
-            base.WndProc(ref m);
-            if (m.Msg == 0x0085) PaintChrome();
-        }
-
-        void PaintAll(Graphics g)
-        {
-            var P = Theme.P;
-            var r = ClientRectangle;
-            Color bg = Enabled ? (hover && !DroppedDown ? Theme.Mix(P.Surface2, P.Text, .04f) : P.Surface2) : Theme.Mix(P.Surface2, P.Surface, .5f);
-            using (var b = new SolidBrush(bg)) g.FillRectangle(b, r);
-            int bw = SystemInformation.VerticalScrollBarWidth + 2;
-            var tr = new Rectangle(Theme.Dp(6), 0, Math.Max(0, r.Width - bw - Theme.Dp(8)), r.Height);
-            TextRenderer.DrawText(g, SelectedIndex >= 0 ? (Items[SelectedIndex] ?? "").ToString() : Text, Font, tr,
-                Enabled ? P.Text : Theme.Mix(P.Text, P.Surface, .5f),
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, "", Theme.Glyph(8f), new Rectangle(r.Width - bw - 1, 0, bw, r.Height),
-                Enabled ? P.Muted : Theme.Mix(P.Muted, P.Surface, .5f), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            using (var pen = new Pen(Focused || DroppedDown ? P.Accent : hover && Enabled ? Theme.Mix(P.Outline, P.Text, .25f) : P.Outline))
-                g.DrawRectangle(pen, 0, 0, r.Width - 1, r.Height - 1);
-        }
-        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
-        protected override void OnDropDownClosed(EventArgs e) { base.OnDropDownClosed(e); Invalidate(); }
-        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
-        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-
-        void PaintChrome()
-        {
-            if (!IsHandleCreated) return;
-            using (var g = Graphics.FromHwnd(Handle))
-            {
-                var P = Theme.P;
-                var r = ClientRectangle;
-                int bw = SystemInformation.VerticalScrollBarWidth + 2;
-                Color bg = Enabled ? P.Surface2 : Theme.Mix(P.Surface2, P.Surface, .5f);
-                using (var b = new SolidBrush(bg)) g.FillRectangle(b, r.Width - bw - 1, 1, bw, r.Height - 2);
-                TextRenderer.DrawText(g, "", Theme.Glyph(8f), new Rectangle(r.Width - bw - 1, 0, bw, r.Height),
-                    Enabled ? P.Muted : Theme.Mix(P.Muted, P.Surface, .5f), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-                using (var pen = new Pen(Focused || DroppedDown ? P.Accent : P.Outline)) g.DrawRectangle(pen, 0, 0, r.Width - 1, r.Height - 1);
-                using (var pen = new Pen(bg)) g.DrawRectangle(pen, 1, 1, r.Width - 3, r.Height - 3);
-            }
-        }
-        protected override void OnDrawItem(DrawItemEventArgs e)
-        {
-            if (e.Index < 0) return;
-            bool sel = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
-            using (var b = new SolidBrush(sel ? Theme.P.Accent : Theme.P.Surface2)) e.Graphics.FillRectangle(b, e.Bounds);
-            var r = e.Bounds; r.X += Theme.Dp(6);
-            TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), Font, r, sel ? Theme.P.AccentText : Theme.P.Text,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            readonly WC.ItemCollection c;
+            public ComboItems(WC.ItemCollection c) { this.c = c; }
+            public int Count { get { return c.Count; } }
+            public object this[int i] { get { return c[i]; } set { c[i] = value; } }
+            public void Add(object o) { c.Add(o); }
+            public void AddRange(object[] os) { foreach (var o in os) c.Add(o); }
+            public void Clear() { c.Clear(); }
+            public int IndexOf(object o) { return c.IndexOf(o); }
+            public bool Contains(object o) { return c.Contains(o); }
+            public IEnumerator<object> GetEnumerator() { return c.Cast<object>().ToList().GetEnumerator(); }
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() { return GetEnumerator(); }
         }
     }
 
     // ---------- Visual blocks ----------
+    /// <summary>Tile with a caption, a big value and a note (Fluent card).</summary>
     public class StatTile : FxControl
     {
-        public string Title, Value, Sub, Glyph;
-        public Func<Color> ValueColor;
+        string title, value, sub, glyph;
+        public string Title { get { return title; } set { title = value; Invalidate(); } }
+        public string Value { get { return value; } set { this.value = value; Invalidate(); } }
+        public string Sub { get { return sub; } set { sub = value; Invalidate(); } }
+        public string Glyph { get { return glyph; } set { glyph = value; Invalidate(); } }
+        Func<Color> valueColor;
+        public Func<Color> ValueColor { get { return valueColor; } set { valueColor = value; Invalidate(); } }
         public StatTile(string title, string value, string sub = null, string glyph = null)
-        { Title = title; Value = value; Sub = sub; Glyph = glyph; Height = Theme.Dp(96); }
+        { this.title = title; this.value = value; this.sub = sub; this.glyph = glyph; Height = 96; }
 
-        public void Set(string value, string sub) { Value = value; Sub = sub; Invalidate(); }
+        public void Set(string value, string sub) { this.value = value; this.sub = sub; Invalidate(); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = Prep(e); var P = Theme.P;
-            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Theme.FillRound(g, P.Surface, r, Theme.Dpf(10));
-            Theme.DrawRound(g, P.Border, r, Theme.Dpf(10));
-            int pad = Theme.Dp(14);
+            var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+            Theme.FillRound(g, P.Surface, r, 8);
+            Theme.DrawRound(g, Theme.CardStroke, r, 8);
+            int pad = 16;
             int tx = pad;
-            if (Glyph != null)
+            if (glyph != null)
             {
-                DrawT(g,Glyph, Theme.Glyph(10f), new Rectangle(pad, pad, Theme.Dp(16), Theme.Dp(18)), P.Muted, CenterMid);
-                tx += Theme.Dp(22);
+                DrawT(g, glyph, Theme.Glyph(10f), new Rectangle(pad, pad - 1, 16, 18), P.Muted, CenterMid);
+                tx += 22;
             }
-            DrawT(g,Title, Theme.Small, new Rectangle(tx, pad, Width - tx - pad, Theme.Dp(18)), P.Muted, LeftMid);
-            DrawT(g,Value ?? "—", Theme.Big, new Rectangle(pad, pad + Theme.Dp(20), Width - pad * 2, Theme.Dp(36)),
-                ValueColor != null ? ValueColor() : P.Text, LeftMid);
-            if (!string.IsNullOrEmpty(Sub))
-                DrawT(g,Sub, Theme.Small, new Rectangle(pad, Height - pad - Theme.Dp(16), Width - pad * 2, Theme.Dp(16)), P.Muted, LeftMid);
+            DrawT(g, title, Theme.Small, new Rectangle(tx, pad - 2, Width - tx - pad, 18), P.Muted, LeftMid);
+            DrawT(g, value ?? "—", Theme.Big, new Rectangle(pad, pad + 16, Width - pad * 2, 36),
+                valueColor != null ? valueColor() : P.Text, LeftMid);
+            if (!string.IsNullOrEmpty(sub))
+                DrawT(g, sub, Theme.Small, new Rectangle(pad, Height - pad - 16, Width - pad * 2, 18), P.Muted, LeftMid);
         }
     }
 
     public enum BannerKind { Info, Success, Warning, Danger }
 
+    /// <summary>Windows 11 InfoBar: tinted background, status icon, bold title and message.</summary>
     public class Banner : FxControl, IAutoHeight
     {
-        public BannerKind Kind; public string Title, Body, Glyph;
+        BannerKind kind; string title, body, glyph;
+        public BannerKind Kind { get { return kind; } set { kind = value; Invalidate(); } }
+        public string Title { get { return title; } set { title = value; Invalidate(); } }
+        public string Body { get { return body; } set { body = value; Invalidate(); } }
+        public string Glyph { get { return glyph; } set { glyph = value; Invalidate(); } }
         public Banner(BannerKind kind, string title, string body, string glyph = null)
-        { Kind = kind; Title = title; Body = body; Glyph = glyph; }
+        { this.kind = kind; this.title = title; this.body = body; this.glyph = glyph; }
 
         Color KC
         {
             get
             {
-                switch (Kind)
+                switch (kind)
                 {
                     case BannerKind.Success: return Theme.P.Success;
                     case BannerKind.Warning: return Theme.P.Warning;
                     case BannerKind.Danger: return Theme.P.Danger;
-                    default: return Theme.P.Info;
+                    default: return Theme.P.Accent;
                 }
+            }
+        }
+        Color Bg
+        {
+            get
+            {
+                string key = kind == BannerKind.Success ? "B.OkBg" : kind == BannerKind.Warning ? "B.WarnBg" : kind == BannerKind.Danger ? "B.BadBg" : "B.InfoBg";
+                var b = Fluent.Br(key) as WM.SolidColorBrush;
+                return b != null ? Theme.Over(b.Color, Theme.P.ListBack) : Theme.P.Surface;
             }
         }
         string G
         {
             get
             {
-                if (Glyph != null) return Glyph;
-                switch (Kind)
+                if (!string.IsNullOrEmpty(glyph)) return glyph;
+                switch (kind)
                 {
-                    case BannerKind.Success: return "";
+                    case BannerKind.Success: return "";
                     case BannerKind.Warning: return "";
-                    case BannerKind.Danger: return "";
+                    case BannerKind.Danger: return "";
                     default: return "";
                 }
             }
         }
-        int TextLeft { get { return Theme.Dp(64); } }
+        const int TextLeft = 52;
 
         public int HeightFor(int width)
         {
-            int w = Math.Max(1, width - TextLeft - Theme.Dp(16));
-            int h = Theme.Dp(16) + TextRenderer.MeasureText(Title ?? "", Theme.Section).Height;
-            if (!string.IsNullOrEmpty(Body))
-                h += Theme.Dp(4) + TextRenderer.MeasureText(Body, Theme.Body, new Size(w, 100000), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding).Height;
-            return Math.Max(Theme.Dp(68), h + Theme.Dp(16));
+            int w = Math.Max(1, width - TextLeft - 16);
+            int h = 14 + TextRenderer.MeasureText(title ?? "", Theme.Bold, new Size(w, 100000), TextFormatFlags.WordBreak).Height;
+            if (!string.IsNullOrEmpty(body))
+                h += 4 + TextRenderer.MeasureText(body, Theme.Body, new Size(w, 100000), TextFormatFlags.WordBreak).Height;
+            return Math.Max(52, h + 15);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = Prep(e); var P = Theme.P; var kc = KC;
-            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Theme.FillRound(g, Theme.Mix(P.Surface, kc, P.Dark ? .14f : .08f), r, Theme.Dpf(10));
-            Theme.DrawRound(g, Theme.Mix(P.Border, kc, .45f), r, Theme.Dpf(10));
-            float cs = Theme.Dpf(36);
-            var cr = new RectangleF(Theme.Dpf(16), Theme.Dpf(16), cs, cs);
-            using (var b = new SolidBrush(Theme.Mix(P.Surface, kc, P.Dark ? .3f : .18f))) g.FillEllipse(b, cr);
-            DrawT(g,G, Theme.Glyph(13f), Rectangle.Round(cr), kc, CenterMid);
-            int x = TextLeft, y = Theme.Dp(16), w = Width - x - Theme.Dp(16);
-            int th = TextRenderer.MeasureText(Title ?? "", Theme.Section).Height;
-            DrawT(g,Title, Theme.Section, new Rectangle(x, y, w, th), P.Text, TextFormatFlags.Left | TextFormatFlags.Top);
-            if (!string.IsNullOrEmpty(Body))
-                DrawT(g,Body, Theme.Body, new Rectangle(x, y + th + Theme.Dp(4), w, Height), P.Muted, TextFormatFlags.WordBreak | TextFormatFlags.Left | TextFormatFlags.Top);
+            var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+            Theme.FillRound(g, Bg, r, 6);
+            Theme.DrawRound(g, Theme.CardStroke, r, 6);
+            // status badge: filled circle with the glyph cut out (as in the InfoBar)
+            var cr = new RectangleF(16, 15, 20, 20);
+            using (var b = new SolidBrush(kc)) g.FillEllipse(b, cr);
+            DrawT(g, G, Theme.Glyph(8.5f), Rectangle.Round(new RectangleF(cr.X, cr.Y + 0.5f, cr.Width, cr.Height)), P.Dark ? Color.Black : Color.White, CenterMid);
+            int x = TextLeft, y = 14, w = Width - x - 16;
+            int th = TextRenderer.MeasureText(title ?? "", Theme.Bold, new Size(w, 100000), TextFormatFlags.WordBreak).Height;
+            DrawT(g, title, Theme.Bold, new Rectangle(x, y, w, th), P.Text, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak);
+            if (!string.IsNullOrEmpty(body))
+                DrawT(g, body, Theme.Body, new Rectangle(x, y + th + 4, w, Height), P.Text, TextFormatFlags.WordBreak | TextFormatFlags.Left | TextFormatFlags.Top);
         }
     }
 
+    /// <summary>Thin Fluent progress bar; Busy = indeterminate sweep.</summary>
     public class ProgressLine : FxControl
     {
         double v;
         public double Value { get { return v; } set { v = Math.Max(0, Math.Min(1, value)); Invalidate(); } }
-        public ProgressLine() { Height = Theme.Dp(8); }
+        public ProgressLine() { Height = 4; }
 
-        // "working" shimmer for steps without a known percentage
         bool busyAnim;
-        float phase;
-        Timer anim;
+        double phase;
+        UiTimer anim;
         public bool Busy
         {
             get { return busyAnim; }
@@ -824,53 +750,40 @@ namespace FoxideDisk
                 busyAnim = value;
                 if (value)
                 {
-                    if (anim == null) { anim = new Timer { Interval = 30 }; anim.Tick += (s, e) => { phase = (phase + 0.012f) % 1.4f; Invalidate(); }; }
+                    if (anim == null) { anim = new UiTimer { Interval = 16 }; anim.Tick += (s, e) => { phase = (phase + 0.008) % 1.5; Invalidate(); }; }
                     anim.Start();
                 }
                 else if (anim != null) anim.Stop();
                 Invalidate();
             }
         }
-        protected override void Dispose(bool disposing) { if (disposing && anim != null) anim.Dispose(); base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if (anim != null) anim.Dispose(); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = Prep(e); var P = Theme.P;
-            var r = new RectangleF(0, 0, Width - 1, Height - 1);
-            Theme.FillRound(g, Theme.Mix(P.Surface2, P.Text, .05f), r, Height / 2f);
-            float fw = (float)((Width - 1) * v);
-            if (v > 0)
-                Theme.FillRound(g, P.Accent, new RectangleF(0, 0, Math.Max(Height, fw), Height - 1), Height / 2f);
+            float h = Math.Min(Height, 12), y = (Height - h) / 2f;
+            // track: a 1-px line (Windows 11), the value: a rounded bar of the full height
+            float ly = y + h / 2f - 0.5f;
+            using (var b = new SolidBrush(P.Outline)) g.FillRectangle(b, 0, ly, Width, 1);
+            if (v > 0) Theme.FillRound(g, IsEnabled ? P.Accent : P.Muted, new RectangleF(0, y, Math.Max(h, (float)(Width * v)), h), h / 2);
             if (busyAnim)
             {
-                float w = Width * 0.22f, x = (phase - 0.2f) * Width;
-                using (var path = Theme.Round(r, Height / 2f))
-                {
-                    var old = g.Clip;
-                    g.SetClip(path);
-                    using (var br = new LinearGradientBrush(new RectangleF(x - 1, 0, w + 2, Height), Color.Transparent, Color.Transparent, 0f))
-                    {
-                        var blend = new ColorBlend
-                        {
-                            Colors = new[] { Color.FromArgb(0, P.Accent), Color.FromArgb(P.Dark ? 200 : 170, Theme.Mix(P.Accent, Color.White, .35f)), Color.FromArgb(0, P.Accent) },
-                            Positions = new[] { 0f, .5f, 1f },
-                        };
-                        br.InterpolationColors = blend;
-                        g.FillRectangle(br, x, 0, w, Height);
-                    }
-                    g.Clip = old;
-                }
+                double a = phase - 0.25, wFrac = 0.3;
+                float x0 = (float)(Math.Max(0, a) * Width), x1 = (float)(Math.Min(1, a + wFrac) * Width);
+                if (x1 > x0) Theme.FillRound(g, P.Accent, new RectangleF(x0, y, Math.Max(h, x1 - x0), h), h / 2);
             }
         }
     }
 
+    /// <summary>Two-column list of "name — value" rows.</summary>
     public class KVGrid : FxControl, IAutoHeight
     {
         public readonly List<KeyValuePair<string, string>> Items = new List<KeyValuePair<string, string>>();
         public void Add(string k, string v) { Items.Add(new KeyValuePair<string, string>(k, string.IsNullOrEmpty(v) ? "—" : v)); }
 
-        int Cols(int w) { return w > Theme.Dp(620) ? 2 : 1; }
-        int RowH { get { return Theme.Dp(30); } }
+        int Cols(int w) { return w > 620 ? 2 : 1; }
+        const int RowH = 32;
 
         public int HeightFor(int width)
         {
@@ -881,19 +794,18 @@ namespace FoxideDisk
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; var P = Theme.P;
-            int cols = Cols(Width), gap = Theme.Dp(28);
+            int cols = Cols(Width), gap = 28;
             int cw = (Width - gap * (cols - 1)) / cols;
             int rows = (Items.Count + cols - 1) / cols;
             for (int i = 0; i < Items.Count; i++)
             {
                 int col = i / rows, row = i % rows;
                 int x = col * (cw + gap), y = row * RowH;
-                int kw = Math.Min(Theme.Dp(170), cw * 45 / 100);
-                DrawT(g,Items[i].Key, Theme.Body, new Rectangle(x, y, kw, RowH), P.Muted, LeftMid);
-                DrawT(g,Items[i].Value, Theme.Body, new Rectangle(x + kw, y, cw - kw, RowH), P.Text, LeftMid);
+                int kw = Math.Min(180, cw * 45 / 100);
+                DrawT(g, Items[i].Key, Theme.Body, new Rectangle(x, y, kw, RowH), P.Muted, LeftMid);
+                DrawT(g, Items[i].Value, Theme.Body, new Rectangle(x + kw, y, cw - kw, RowH), P.Text, LeftMid);
                 if (row < rows - 1)
-                    using (var pen = new Pen(Theme.Mix(P.Surface, P.Border, .7f)))
-                        g.DrawLine(pen, x, y + RowH - 1, x + cw, y + RowH - 1);
+                    using (var pen = new Pen(P.Border)) g.DrawLine(pen, x, y + RowH - 1, x + cw, y + RowH - 1);
             }
         }
     }
