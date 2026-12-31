@@ -34,9 +34,9 @@ namespace FoxideDisk
             return L.T("Процессор");
         }
 
-        StatTile HomeTile(TileGrid grid, string title, string glyph, string target)
+        StatTile HomeTile(TileGrid grid, string title, string glyph, string color, string target)
         {
-            var t = new StatTile(title, "—", null, glyph) { Cursor = Cursors.Hand };
+            var t = new StatTile(title, "—", null, glyph) { Opens = true, TileColor = color };
             t.Click += (s, e) => { Telemetry.Count("home." + target); SelectSection(target); };
             grid.Controls.Add(t);
             return t;
@@ -60,22 +60,22 @@ namespace FoxideDisk
             var offer = PawnOfferCard(); if (offer != null) page.Controls.Add(offer);
             var sys = Card(L.T("Компьютер"));
             var g1 = new TileGrid { MinTile = 230, TileH = 104 };
-            var tDisks = HomeTile(g1, L.T("Диски"), "", "all");
-            var tHot = HomeTile(g1, L.T("Самый горячий диск"), "", "all");
-            var tRam = HomeTile(g1, L.T("Оперативная память"), "", "ram");
-            var tCpu = HomeTile(g1, L.T("Процессор"), "", "cpu");
-            var tGpu = HomeTile(g1, L.T("Видеокарта"), "", "gpu");
-            StatTile tBat = BatteryService.HasBattery ? HomeTile(g1, L.T("Аккумулятор"), "", "battery") : null;
-            var tFan = HomeTile(g1, L.T("Охлаждение"), "", "cooling");
+            var tDisks = HomeTile(g1, L.T("Диски"), "hdd", U.Gray, "all");
+            StatTile tHot = HomeTile(g1, L.T("Самый горячий диск"), "thermo", U.Red, "all");
+            var tRam = HomeTile(g1, L.T("Оперативная память"), "ram", U.Teal, "ram");
+            var tCpu = HomeTile(g1, L.T("Процессор"), "chip", U.Indigo, "cpu");
+            var tGpu = HomeTile(g1, L.T("Видеокарта"), "gpu", U.Purple, "gpu");
+            StatTile tBat = BatteryService.HasBattery ? HomeTile(g1, L.T("Аккумулятор"), "battery", U.Green, "battery") : null;
+            var tFan = HomeTile(g1, L.T("Охлаждение"), "fan", U.Blue, "cooling");
             sys.Controls.Add(g1);
             page.Controls.Add(sys);
             page.Controls.Add(HomeSensorsCard());
 
             var app = Card(L.T("Программа"));
             var g2 = new TileGrid { MinTile = 230, TileH = 104 };
-            var tBg = HomeTile(g2, L.T("Фоновый режим"), "", "settings");
-            var tUpd = HomeTile(g2, L.T("Обновления"), "", "settings");
-            var tStat = HomeTile(g2, L.T("Статистика"), "", "settings");
+            var tBg = HomeTile(g2, L.T("Фоновый режим"), "bell", U.Red, "background");
+            var tUpd = HomeTile(g2, L.T("Обновления"), "download", U.Green, "updates");
+            var tStat = HomeTile(g2, L.T("Статистика"), "chart", U.Blue, "about");
             app.Controls.Add(g2);
             page.Controls.Add(app);
             EndPage();

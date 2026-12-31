@@ -52,14 +52,14 @@ namespace FoxideDisk
         /// <summary>The "My sensors" card on Home.</summary>
         Control HomeSensorsCard()
         {
-            var card = Card(L.T("Мои датчики"), L.T("Любые датчики со страниц компонентов — нажмите «Добавить датчики» и отметьте нужные"));
+            var card = Card(L.T("Мои датчики"));
             var grid = new TileGrid { MinTile = 200, TileH = 96 };
-            var empty = new TextBlock(L.T("Пока ничего не добавлено."), TStyle.Muted);
+            var empty = new TextBlock(L.T("Пока ничего не добавлено. Нажмите «Добавить датчики» и отметьте, какие значения показывать здесь."), TStyle.Muted);
             var addBtn = new FlatButton(L.T("Добавить датчики"), BtnKind.Secondary, "");
-            addBtn.Click += (s, e) => { if (ShowSensorPicker()) BuildHome(); };
+            addBtn.Click += (s, e) => { if (ShowSensorPicker()) Rebuild("home"); };
             card.Controls.Add(grid);
             card.Controls.Add(empty);
-            card.Controls.Add(new Row { MinHeight = 38 }.Add(addBtn, 230).Add(new Panel(), -1));
+            card.HeadRight = addBtn;
 
             var keys = HomeSensorKeys();
             empty.Visible = keys.Count == 0;
@@ -69,7 +69,14 @@ namespace FoxideDisk
             {
                 var parts = k.Split('|');
                 if (parts.Length < 2) continue;
-                var t = new StatTile("…", "—", null) { Cursor = Cursors.Hand };
+                var t = new StatTile("…", "—", null) { Opens = true };
+                string own = k;
+                U.Menu(t, m =>
+                {
+                    m.Add(U.Item(L.T("Открыть"), () => SelectSection(parts[0]), true));
+                    m.Add(U.Item(L.T("Копировать"), () => CopyText(t.Title + ": " + t.Value)));
+                    m.Add(U.Item(L.T("Убрать с «Главной»"), () => { SaveHomeSensorKeys(HomeSensorKeys().Where(x => x != own)); Rebuild("home"); }));
+                });
                 string page = parts[0];
                 t.Click += (s, e) => { Telemetry.Count("home.sensor"); SelectSection(page); };
                 tiles[k] = t;
@@ -117,24 +124,25 @@ namespace FoxideDisk
                 var f = new FluentWindow { Title = L.T("Мои датчики"), Width = 620, Height = Math.Min(720, W.SystemParameters.WorkArea.Height - 80), MinWidth = 480, MinHeight = 360, ShowInTaskbar = false };
                 if (IsVisible) { f.Owner = this; f.WindowStartupLocation = W.WindowStartupLocation.CenterOwner; }
                 var root = new WC.Grid();
+                root.RowDefinitions.Add(new WC.RowDefinition { Height = W.GridLength.Auto });
                 root.RowDefinitions.Add(new WC.RowDefinition { Height = new W.GridLength(1, W.GridUnitType.Star) });
                 root.RowDefinitions.Add(new WC.RowDefinition { Height = W.GridLength.Auto });
-                var list = new Stack { Pad = 20, Gap = 4 };
+                var head = new WC.StackPanel { Margin = new W.Thickness(24, 16, 150, 10) };
+                head.Children.Add(U.Text(L.T("Мои датчики"), 20, "B.Text", true));
+                head.Children.Add(U.M(U.Text(L.T("Отметьте датчики, которые нужно показывать на «Главной». Значения обновляются каждые 2 секунды."), 12, "B.Text2"), 0, 2, 0, 0));
+                root.Children.Add(head);
+                var list = new Stack { Pad = 0, Gap = 22, Margin = new W.Thickness(24, 6, 24, 20) };
                 var scroll = new WC.ScrollViewer { Content = list, VerticalScrollBarVisibility = WC.ScrollBarVisibility.Auto };
-                var layer = new WC.Border { Child = scroll, BorderThickness = new W.Thickness(0, 0, 0, 1) };
-                layer.SetResourceReference(WC.Border.BackgroundProperty, "B.Layer");
-                layer.SetResourceReference(WC.Border.BorderBrushProperty, "B.CardStroke");
-                root.Children.Add(layer);
+                WC.Grid.SetRow(scroll, 1); root.Children.Add(scroll);
                 var bottom = new Stack { Pad = 0, Margin = new W.Thickness(20, 14, 20, 16) };
-                WC.Grid.SetRow(bottom, 1); root.Children.Add(bottom);
-                f.Content = root;
+                WC.Grid.SetRow(bottom, 2); root.Children.Add(bottom);
+                f.Chrome(root, 50);
                 bool done = false;
                 var ok = new FlatButton(L.T("Готово"), BtnKind.Primary);
                 ok.Click += (s, e) => { done = true; f.Close(); };
                 var none = new FlatButton(L.T("Убрать все"), BtnKind.Secondary);
                 bottom.Controls.Add(new Row { MinHeight = 34 }.Add(none, 160).Add(new Panel(), -1).Add(ok, 140));
 
-                list.Controls.Add(new TextBlock(L.T("Отметьте датчики, которые нужно показывать на «Главной». Значения обновляются каждые 2 секунды."), TStyle.Muted));
                 var toggles = new List<Toggle>();
                 int count = 0;
                 foreach (var p in SensorPages())
@@ -143,17 +151,16 @@ namespace FoxideDisk
                     try { rows = p.Value.Value() ?? new List<SensorRow>(); } catch { rows = new List<SensorRow>(); }
                     rows = rows.Where(r => r.Value.HasValue).ToList();
                     if (rows.Count == 0) continue;
-                    list.Controls.Add(new Panel { Height = 8 });
-                    list.Controls.Add(new TextBlock(p.Value.Key, TStyle.Section) { Single = true });
+                    Stack box = null;
                     string grp = null;
                     foreach (var r in rows)
                     {
-                        if (r.Group != grp) { grp = r.Group; list.Controls.Add(new TextBlock(grp, TStyle.Bold) { Single = true, Margin = new W.Thickness(0, 6, 0, 0) }); }
+                        if (r.Group != grp || box == null) { grp = r.Group; box = Group(p.Value.Key + (string.IsNullOrEmpty(grp) ? "" : "  ·  " + grp)); list.Controls.Add(box); }
                         string key = SensorKey(p.Key, r);
-                        var tg = new Toggle(r.Name + "  ·  " + FormatSensor(r), selected.Contains(key));
+                        var tg = new Toggle(r.Name, selected.Contains(key)) { Note = FormatSensor(r) };
                         tg.CheckedChanged += (s, e) => { if (tg.Checked) selected.Add(key); else selected.Remove(key); };
                         toggles.Add(tg);
-                        list.Controls.Add(tg);
+                        box.Controls.Add(tg);
                         count++;
                     }
                 }
@@ -164,7 +171,7 @@ namespace FoxideDisk
                 {   // diagnostics (--shot picker): render the dialog to a PNG instead of showing it modally
                     f.WindowStartupLocation = W.WindowStartupLocation.Manual; f.Owner = null; f.Left = -20000; f.Top = -20000; f.ShowActivated = false;
                     f.Show();
-                    Demo.Save(root, f.Width - 16, f.Height - 40, Demo.On ? 1.5 : 1, pickerShot);
+                    Demo.Save((W.FrameworkElement)f.Content, f.Width, f.Height, Demo.On ? 1.5 : 1, pickerShot);
                     f.Close();
                     return false;
                 }

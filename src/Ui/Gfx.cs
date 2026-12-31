@@ -225,9 +225,22 @@ namespace FoxideDisk.Ui
         public static void DrawText(Graphics g, string s, Font f, Rectangle r, Color c, TextFormatFlags fl) { g.Text(s, f, r, c, fl); }
         public static void DrawText(Graphics g, string s, Font f, Point p, Color c) { g.Text(s, f, new Rectangle(p.X, p.Y, 100000, 100000), c, TextFormatFlags.SingleLine); }
 
+        /// <summary>Outline icon of Glyphs.cs, size x size, placed in r by the alignment flags.</summary>
+        public static void DrawIcon(DrawingContext dc, string name, double size, RectangleF r, Color c, TextFormatFlags fl)
+        {
+            double x = (fl & TextFormatFlags.HorizontalCenter) != 0 ? r.X + (r.Width - size) / 2 : (fl & TextFormatFlags.Right) != 0 ? r.Right - size : r.X;
+            double y = (fl & TextFormatFlags.VerticalCenter) != 0 ? r.Y + (r.Height - size) / 2 : r.Y;
+            var pen = new System.Windows.Media.Pen(c.Brush(), Glyphs.Weight(name, size)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+            pen.Freeze();
+            var m = new MatrixTransform(size / 24, 0, 0, size / 24, x, y); m.Freeze();
+            dc.PushTransform(m); dc.DrawGeometry(null, pen, Glyphs.Geo(name)); dc.Pop();
+        }
+
         internal static void Draw(DrawingContext dc, string s, Font f, RectangleF r, Color c, TextFormatFlags fl)
         {
             if (string.IsNullOrEmpty(s) || r.Width <= 0) return;
+            string icon = f.Family == Fluent.Icons ? Glyphs.Name(s) : null;
+            if (icon != null) { DrawIcon(dc, icon, f.Px * 1.15, r, c, fl); return; }
             var ft = Fmt(s, f, c, r.Width, fl);
             if ((fl & TextFormatFlags.WordBreak) != 0 && (fl & TextFormatFlags.SingleLine) == 0 && r.Height > 0 && r.Height < 100000)
             {

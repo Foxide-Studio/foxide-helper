@@ -12,58 +12,28 @@ using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
-    /// <summary>"Accessories" section: gamepad, keyboard and mouse checks plus the battery (moved here in 1.3).</summary>
+    /// <summary>"Accessories" section: gamepad, keyboard and mouse checks, lighting, and the battery (moved here in 1.3).</summary>
     public partial class MainForm
     {
         string accTab = "gamepad";
-        Row accRow;
-        readonly Dictionary<string, FlatButton> accTabs = new Dictionary<string, FlatButton>();
-
-        static readonly string[] AccIds = { "gamepad", "keyboard", "mouse", "battery" };
-
-        Row BuildAccRow()
-        {
-            accRow = new Row { Gap = 4, MinHeight = 44 };
-            string[] names = { L.T("Геймпад"), L.T("Клавиатура"), L.T("Мышь"), L.T("Аккумулятор") };
-            string[] glyphs = { "\uE7FC", "\uE765", "\uE962", "\uEBA7" };
-            for (int i = 0; i < AccIds.Length; i++)
-            {
-                if (AccIds[i] == "battery" && !BatteryService.HasBattery) continue;
-                var b = new FlatButton(names[i], BtnKind.Tab, glyphs[i]) { Height = Theme.Dp(44) };
-                string id = AccIds[i];
-                b.Click += (s, e) => SelectAccTab(id);
-                accTabs[id] = b;
-                accRow.Add(b, (int)Math.Ceiling(b.PreferredWidth() / Theme.Scale));
-            }
-            accRow.Add(new Panel(), -1);
-            accRow.Visible = false;
-            return accRow;
-        }
-
-        void SelectAccTab(string id)
-        {
-            if (busy || id == accTab && section == "accessories") return;
-            if (started) Telemetry.Count("tab.acc_" + id);
-            accTab = id;
-            using (Freeze()) BuildAccessories();
-        }
+        static readonly string[] AccIds = { "gamepad", "keyboard", "mouse", "light", "battery" };
 
         void BuildAccessories()
         {
             if (accTab == "battery" && !BatteryService.HasBattery) accTab = "gamepad";
-            foreach (var kv in accTabs) kv.Value.Selected = kv.Key == accTab;
             switch (accTab)
             {
-                case "keyboard": hSub.Text = L.T("Проверка каждой клавиши, дребезга и одновременных нажатий"); break;
-                case "mouse": hSub.Text = L.T("Кнопки, колесо, ложные двойные клики и частота опроса"); break;
-                case "battery": hSub.Text = L.T("Здоровье, износ и проверка разрядом"); break;
-                default: hSub.Text = L.T("Кнопки, стики, курки и вибрация игрового контроллера"); break;
+                case "keyboard": Header(L.T("Клавиатура"), L.T("Проверка каждой клавиши, дребезга и одновременных нажатий")); break;
+                case "mouse": Header(L.T("Мышь"), L.T("Кнопки, колесо, ложные двойные клики и частота опроса")); break;
+                case "light": Header(L.T("Подсветка"), L.T("Цвет и эффекты клавиатуры, мыши, материнской платы, видеокарты и других устройств")); break;
+                case "battery": Header(L.T("Аккумулятор"), L.T("Здоровье, износ и проверка разрядом")); break;
+                default: Header(L.T("Геймпад"), L.T("Кнопки, стики, курки и вибрация игрового контроллера")); break;
             }
-            UpdateHeaderHeight();
             switch (accTab)
             {
                 case "keyboard": BuildKeyboardTest(); break;
                 case "mouse": BuildMouseTest(); break;
+                case "light": BuildLights(); break;
                 case "battery": BuildBattery(); break;
                 default: BuildGamepadTest(); break;
             }
@@ -90,7 +60,8 @@ namespace FoxideDisk
             var vibL = new FlatButton(L.T("Левый мотор"), BtnKind.Secondary, "\uE877");
             var vibR = new FlatButton(L.T("Правый мотор"), BtnKind.Secondary, "\uE877");
             var reset = new FlatButton(L.T("Сбросить"), BtnKind.Ghost, "\uE72C");
-            var btnRow = new Row { MinHeight = 38 }.Add(vibL, 170).Add(vibR, 170).Add(new Panel(), -1).Add(reset, 140);
+            var btnRow = new Row { MinHeight = 38 }.Add(vibL, 170).Add(vibR, 170).Add(new Panel(), -1);
+            card.HeadRight = reset;
             card.Controls.Add(pickRow); card.Controls.Add(none); card.Controls.Add(view); card.Controls.Add(grid); card.Controls.Add(btnRow);
             var hint = new TextBlock(L.T("Стик, который в покое показывает больше 10 %, скорее всего изношен (дрейф): персонаж или камера будут двигаться сами. Небольшое смещение до 5 % — норма."), TStyle.Small);
             card.Controls.Add(hint);
@@ -197,7 +168,7 @@ namespace FoxideDisk
             card.Controls.Add(last);
             card.Controls.Add(others);
             card.Controls.Add(grid);
-            card.Controls.Add(new Row { MinHeight = 38 }.Add(new Panel(), -1).Add(reset, 140));
+            card.HeadRight = reset;
             card.Controls.Add(new TextBlock(L.T("Клавиши читаются, только пока окно программы активно, и работают как обычно (Win, Alt+Tab, Print Screen). Клавишу Fn и часть мультимедийных клавиш обрабатывает сама клавиатура — Windows их не видит. «Одновременно» показывает, сколько клавиш клавиатура передаёт сразу: у многих недорогих моделей некоторые сочетания из 3–4 клавиш не проходят."), TStyle.Small));
             page.Controls.Add(card);
 
@@ -246,7 +217,7 @@ namespace FoxideDisk
             var reset = new FlatButton(L.T("Сбросить"), BtnKind.Ghost, "\uE72C");
             card.Controls.Add(view);
             card.Controls.Add(grid);
-            card.Controls.Add(new Row { MinHeight = 38 }.Add(new Panel(), -1).Add(reset, 140));
+            card.HeadRight = reset;
             card.Controls.Add(new TextBlock(L.T("Частота опроса — сколько раз в секунду мышь сообщает о движении: обычно 125, у игровых 500–1000 Гц и выше. Беспроводные мыши в режиме экономии могут показывать меньше. Кнопки 4 и 5 — боковые («назад» и «вперёд»)."), TStyle.Small));
             page.Controls.Add(card);
 

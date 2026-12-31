@@ -35,17 +35,18 @@ namespace FoxideDisk
                     if (hw == null) hw = new HwSensorsLive();
                     hw.Poll();
                     PollPawn();
-                    try { RegulateFans(); } catch { }
                     trayBatteryLine = Settings.TrayBattery && BatteryService.HasBattery ? BatteryService.TrayLine() : null;
                     if (BatteryService.HasBattery) hwBattery = BatteryService.Combined(BatteryService.Query());
                 }
                 catch { }
                 finally { Interlocked.Exchange(ref hwPolling, 0); }
             }, null, 1500, 4000);
+            StartFanRegulator();
         }
 
         void StopHwPoller()
         {
+            StopFanRegulator();
             try { if (hwTimer != null) hwTimer.Dispose(); } catch { }
             hwTimer = null;
             try { if (hw != null) hw.Dispose(); } catch { }   // also returns GPU fans to automatic mode
@@ -82,7 +83,7 @@ namespace FoxideDisk
             }
             var first = list[0];
             gpuInfoName = first.Name + (first.VramBytes > 0 ? "  ·  " + first.VramText : "");
-            if (hSub.Text != gpuInfoName && section == "gpu") { hSub.Text = gpuInfoName; hSub.Invalidate(); }
+            if (section == "gpu") SetSub(gpuInfoName);
             foreach (var g in list)
             {
                 string kind = g.Integrated ? L.T("встроенная") : L.T("дискретная");
@@ -117,7 +118,7 @@ namespace FoxideDisk
             var tcard = Card(L.T("Температуры"));
             var tgrid = new TileGrid { MinTile = 170, TileH = 92 };
             tcard.Controls.Add(tgrid);
-            var zones = new TextBlock("", TStyle.Small);
+            var zones = new TextBlock(L.T("Опрашиваю датчики…"), TStyle.Small);
             tcard.Controls.Add(zones);
             page.Controls.Add(tcard);
 
@@ -191,11 +192,9 @@ namespace FoxideDisk
                     bt.ValueColor = TempColor(v, 70, 85);
                 }
                 var zl = new List<string>();
-                var cores = pawnCpuValues.Where(x => x.Kind == "temp").ToList();
-                if (false && cores.Count > 1) zl.Add(L.T("Процессор:") + " " + string.Join(" · ", cores.Select(c => c.Name + " " + c.Value.ToString("0") + " °C").ToArray()));
                 if (PawnOn && pawnDimms.Count > 0) zl.Add(L.T("Память:") + " " + string.Join(" · ", pawnDimms.Select(d => d.Name + " " + d.TempC.ToString("0") + " °C").ToArray()));
                 if (h.CpuZones.Count > 0) zl.Add(L.T("Термозоны ACPI:") + " " + string.Join("   ·   ", h.CpuZones.Select(z => z.Name + " " + z.TempC.ToString("0") + " °C").ToArray()));
-                zones.Text = string.Join("\n", zl.ToArray());
+                zones.Text = string.Join("\n", zl.ToArray()); zones.Visible = zl.Count > 0;
                 zones.Invalidate();
 
                 // fans
@@ -240,7 +239,7 @@ namespace FoxideDisk
                         fanRows[key] = new KeyValuePair<TextBlock, ThemedCombo>(val, mode);
                     }
                     if (h.Fans.Any(x => x.CanControl) || bfans.Any(x => x.CanControl))
-                        fstack.Controls.Add(new TextBlock(L.T("Постоянная скорость и кривые действуют, пока программа открыта (в том числе свёрнута в трей); при выходе вентиляторы возвращаются под управление платы. По кривой программа каждые 4 секунды читает датчик: разгон быстрый (до +20 % за шаг), сброс плавный (−4 % за шаг), остывание меньше чем на 3 °C обороты не снижает. Если датчик перестал читаться — 100 %. Настройки сохраняются."), TStyle.Small));
+                        fstack.Controls.Add(new TextBlock(L.T("Постоянная скорость и кривые действуют, пока программа открыта (в том числе свёрнута в трей); при выходе вентиляторы возвращаются под управление платы. По кривой программа каждые 4 секунды читает датчик, сглаживает короткие скачки температуры и меняет скорость постепенно — как быстро, задаёт «Резкость» (от 85 °C — не медленнее 10 % в секунду), остывание меньше чем на 3 °C обороты не снижает. Если датчик не читается дольше 10 секунд — 100 %. Настройки сохраняются."), TStyle.Small));
                     Theme.Apply(fstack);
                     fcard.PerformLayout(); page.PerformLayout();
                 }
@@ -315,7 +314,7 @@ namespace FoxideDisk
                     pawnInstalling = false; install.Enabled = true;
                     if (err != null) FxMessage.Show(this, err, L.T("Драйвер PawnIO"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     ResetPawnSensors();
-                    if (Array.IndexOf(SystemSections, section) >= 0) SelectSection(section);
+                    if (Array.IndexOf(SystemSections, section) >= 0) Rebuild(section);
                 };
                 card.Controls.Add(new Row { MinHeight = 38 }.Add(install, 260).Add(more, 200).Add(new Panel(), -1));
                 card.Controls.Add(status);

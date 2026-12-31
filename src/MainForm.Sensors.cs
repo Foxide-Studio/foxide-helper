@@ -36,10 +36,8 @@ namespace FoxideDisk
             Cursor = Cursors.Hand;
             copiedTimer.Tick += (s, e) => { copiedTimer.Stop(); copiedRow = -1; Invalidate(); };
             var menu = new System.Windows.Controls.ContextMenu();
-            var one = new System.Windows.Controls.MenuItem { Header = L.T("Копировать строку"), Icon = U.Icon("\uE8C8", 14, null) };
-            one.Click += (s, e) => CopyRow(menuRow);
-            var all = new System.Windows.Controls.MenuItem { Header = L.T("Копировать всю таблицу") };
-            all.Click += (s, e) => CopyAll();
+            var one = U.Item(L.T("Копировать строку"), () => CopyRow(menuRow));
+            var all = U.Item(L.T("Копировать всю таблицу"), CopyAll);
             menu.Items.Add(one); menu.Items.Add(all);
             menu.Opened += (s, e) => { menuRow = hoverRow; one.IsEnabled = RowText(menuRow) != null; };
             menu.Closed += (s, e) => { if (!IsMouseOver) { hoverRow = -1; Invalidate(); } };
@@ -111,7 +109,7 @@ namespace FoxideDisk
                 if (idx == copiedRow)
                 {
                     DrawT(g, l.Name, Theme.Body, new Rectangle(Theme.Dp(4), yy, cols[0].Width - Theme.Dp(8), rh), P.Text, LeftMid);
-                    DrawT(g, L.T("Скопировано"), Theme.Bold, new Rectangle(cols[1].X, yy, w - cols[1].X - Theme.Dp(4), rh), P.Accent, RightMid);
+                    DrawT(g, L.T("Скопировано"), Theme.Bold, new Rectangle(cols[1].X, yy, w - cols[1].X - Theme.Dp(4), rh), P.AccentHover, RightMid);
                     yy += rh; idx++;
                     continue;
                 }
@@ -140,16 +138,17 @@ namespace FoxideDisk
         Control AllSensorsCard(string key, Func<List<SensorRow>> provider)
         {
             string openKey = "+sensors." + key;
-            var s = new Stack { Card = true, Pad = 18, Gap = 10 };
-            var h = new CardHeader(L.T("Все датчики")) { Collapsed = !Settings.CollapsedCards.Contains(openKey) && !Demo.OpenSensors };
-            var sub = new TextBlock(L.T("Полный список значений с минимумом и максимумом за время работы программы. Щелчок по строке копирует её вместе с названием датчика, правая кнопка — меню."), TStyle.Muted);
+            var s = Card(L.T("Все датчики"));
+            Func<bool> folded = () => !Settings.CollapsedCards.Contains(openKey) && !Demo.OpenSensors;
+            Action refresh = null;
+            Fold(s, folded, v => { if (v) Settings.CollapsedCards.Remove(openKey); else Settings.CollapsedCards.Add(openKey); Settings.Save(); if (!v) refresh(); }, c => true);
+            var sub = new TextBlock(L.T("Минимум и максимум — за время работы программы. Щелчок по строке копирует её, правая кнопка открывает меню."), TStyle.Muted);
             var table = new SensorTable();
-            var copyAll = new FlatButton(L.T("Копировать всю таблицу"), BtnKind.Secondary, "");
+            var copyAll = new FlatButton(L.T("Копировать всю таблицу"), BtnKind.Secondary, "copy");
             copyAll.Click += (o, e) => { table.CopyAll(); Telemetry.Count("action.sensors_copy"); };
             var copyRow = new Row { MinHeight = 38 }.Add(copyAll, 250).Add(new Panel(), -1);
-            s.Controls.Add(h); s.Controls.Add(sub); s.Controls.Add(table); s.Controls.Add(copyRow);
-            sub.Visible = table.Visible = copyRow.Visible = !h.Collapsed;
-            Action refresh = () =>
+            s.Controls.Add(sub); s.Controls.Add(table); s.Controls.Add(copyRow);
+            refresh = () =>
             {
                 List<SensorRow> rows;
                 try { rows = provider() ?? new List<SensorRow>(); } catch { rows = new List<SensorRow>(); }
@@ -176,21 +175,12 @@ namespace FoxideDisk
                 if (grow) { s.PerformLayout(); if (page != null) page.PerformLayout(); }
                 table.Invalidate();
             };
-            h.Click += (o, e) =>
-            {
-                h.Collapsed = !h.Collapsed;
-                if (h.Collapsed) Settings.CollapsedCards.Remove(openKey); else Settings.CollapsedCards.Add(openKey);
-                Settings.Save();
-                sub.Visible = table.Visible = copyRow.Visible = !h.Collapsed;
-                if (!h.Collapsed) refresh();
-                page.PerformLayout(); page.Invalidate(true);
-            };
             var timer = new UiTimer { Interval = 2000 };
-            timer.Tick += (o, e) => { if (Visible && !h.Collapsed) refresh(); };
+            timer.Tick += (o, e) => { if (Visible && !folded()) refresh(); };
             timer.Start();
             s.Disposed += (o, e) => timer.Dispose();
             StartHwPoller();
-            if (!h.Collapsed) refresh();
+            if (!folded()) refresh();
             return s;
         }
 

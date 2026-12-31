@@ -298,9 +298,9 @@ namespace FoxideDisk
             Btn(g, new RectangleF(cx - Theme.Dpf(80), Theme.Dpf(30), Theme.Dpf(60), bh), "View", d(0x0020), "x32", false);
             Btn(g, new RectangleF(cx + Theme.Dpf(20), Theme.Dpf(30), Theme.Dpf(60), bh), "Menu", d(0x0010), "x16", false);
             // sticks
-            float rad = Theme.Dpf(58);
-            StickView(g, new PointF(cx - Theme.Dpf(200) * s, Theme.Dpf(160)), rad, p.LX, p.LY, lTrail, d(0x0040), "x64", L.T("Левый стик (нажатие — LS)"), Max[0]);
-            StickView(g, new PointF(cx + Theme.Dpf(200) * s, Theme.Dpf(160)), rad, p.RX, p.RY, rTrail, d(0x0080), "x128", L.T("Правый стик (нажатие — RS)"), Max[1]);
+            float rad = Theme.Dpf(58), so = Math.Max(Theme.Dpf(172), Theme.Dpf(200) * s);     // never under the d-pad
+            StickView(g, new PointF(cx - so, Theme.Dpf(160)), rad, p.LX, p.LY, lTrail, d(0x0040), "x64", L.T("Левый стик (нажатие — LS)"), Max[0]);
+            StickView(g, new PointF(cx + so, Theme.Dpf(160)), rad, p.RX, p.RY, rTrail, d(0x0080), "x128", L.T("Правый стик (нажатие — RS)"), Max[1]);
             // d-pad
             float u = Theme.Dpf(30), dx = cx - Theme.Dpf(60), dy = Theme.Dpf(130);
             Btn(g, new RectangleF(dx - u / 2, dy - u, u, u), "↑", d(0x0001), "x1", false);

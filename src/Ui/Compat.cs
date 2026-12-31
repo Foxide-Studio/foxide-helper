@@ -196,8 +196,8 @@ namespace FoxideDisk.Ui
         }
     }
 
-    /// <summary>Builders shared by the shell and the dialogs (Segoe Fluent Icons glyphs, texts with theme brushes).</summary>
-    public static class U
+    /// <summary>Builders shared by the shell and the dialogs (texts with theme brushes; the rest is in Kit.cs).</summary>
+    public static partial class U
     {
         public static WC.TextBlock Text(string s, double size = 14, string brush = "B.Text", bool bold = false, bool wrap = true)
         {
@@ -207,21 +207,15 @@ namespace FoxideDisk.Ui
             t.SetResourceReference(WC.TextBlock.ForegroundProperty, brush);
             return t;
         }
-        public static WC.TextBlock Icon(string glyph, double size = 16, string brush = "B.Text")
-        {
-            var t = new WC.TextBlock { Text = glyph, FontFamily = Fluent.Icons, FontSize = size, VerticalAlignment = VerticalAlignment.Center };
-            if (brush != null) t.SetResourceReference(WC.TextBlock.ForegroundProperty, brush);
-            return t;
-        }
         public static object Content(string text, string glyph, double iconSize = 14)
         {
             if (string.IsNullOrEmpty(glyph)) return new WC.TextBlock { Text = text ?? "", TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             var sp = new WC.StackPanel { Orientation = WC.Orientation.Horizontal };
-            var ic = Icon(glyph, iconSize, null);
+            var ic = Icon(glyph, iconSize + 1, null);
             sp.Children.Add(ic);
             if (!string.IsNullOrEmpty(text))
             {
-                ic.Margin = new Thickness(0, 1, 8, 0);
+                ic.Margin = new Thickness(0, 1, 7, 0);
                 sp.Children.Add(new WC.TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             }
             return sp;

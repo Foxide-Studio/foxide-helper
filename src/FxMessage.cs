@@ -4,43 +4,52 @@ using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 using FoxideDisk.Ui;
 using WC = System.Windows.Controls;
 using DR = FoxideDisk.Ui.DialogResult;
 
 namespace FoxideDisk
 {
-    /// <summary>Dialog in the style of the Windows 11 ContentDialog: content on a layer, buttons below on the window background.</summary>
+    /// <summary>Dialog sheet: icon and title with a close button, the content, buttons at the bottom right — the main one is the last.</summary>
     public class Dlg : FluentWindow
     {
-        public readonly WC.StackPanel Body = new WC.StackPanel();
-        public readonly WC.StackPanel Footer = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        public readonly WC.StackPanel Body = new WC.StackPanel { Margin = new Thickness(22, 2, 22, 4) };
+        public readonly WC.StackPanel Footer = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(22, 18, 22, 20) };
         public DR Result = DR.Cancel;
 
-        public Dlg(Window owner, string title, double width)
+        public Dlg(Window owner, string title, double width, BannerKind kind = BannerKind.Info)
         {
             Title = title; Width = width; SizeToContent = SizeToContent.Height;
-            ResizeMode = ResizeMode.NoResize; ShowInTaskbar = owner == null || !owner.IsVisible;
+            WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = owner == null || !owner.IsVisible;
             if (owner != null && owner.IsVisible) { Owner = owner; WindowStartupLocation = WindowStartupLocation.CenterOwner; }
             else WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            var root = new WC.Grid();
-            root.RowDefinitions.Add(new WC.RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            root.RowDefinitions.Add(new WC.RowDefinition { Height = GridLength.Auto });
-            var box = new WC.Border { Child = Body, Padding = new Thickness(24, 20, 24, 24), BorderThickness = new Thickness(0, 0, 0, 1) };
-            box.SetResourceReference(WC.Border.BackgroundProperty, "B.Layer");
-            box.SetResourceReference(WC.Border.BorderBrushProperty, "B.CardStroke");
-            Footer.Margin = new Thickness(24, 18, 24, 20);
-            WC.Grid.SetRow(Footer, 1);
-            root.Children.Add(box); root.Children.Add(Footer);
-            Content = root;
+            var head = new WC.DockPanel { Margin = new Thickness(22, 14, 12, 8), Background = Brushes.Transparent };
+            var x = U.IconBtn("x", L.T("Закрыть"), Close, 15, "B.Text2"); x.IsTabStop = false; x.VerticalAlignment = VerticalAlignment.Top;
+            WC.DockPanel.SetDock(x, WC.Dock.Right); head.Children.Add(x);
+            if (kind != BannerKind.Info)
+            {
+                var ic = U.Icon(kind == BannerKind.Success ? "checkc" : kind == BannerKind.Warning ? "warn" : "errc", 22, kind == BannerKind.Success ? "B.Ok" : kind == BannerKind.Warning ? "B.Warn" : "B.Bad");
+                ic.Margin = new Thickness(0, 5, 10, 0); ic.VerticalAlignment = VerticalAlignment.Top;
+                WC.DockPanel.SetDock(ic, WC.Dock.Left); head.Children.Add(ic);
+            }
+            head.Children.Add(U.M(U.Text(title, 17, "B.Text", true), 0, 4, 8, 4));
+            head.MouseLeftButtonDown += (s, e) => { try { DragMove(); } catch { } };
+            var sp = new WC.StackPanel(); sp.Children.Add(head); sp.Children.Add(Body); sp.Children.Add(Footer);
+            var b = new WC.Border { Child = sp, BorderThickness = new Thickness(1) };
+            b.SetResourceReference(WC.Border.BorderBrushProperty, "B.MenuStroke");
+            b.SetResourceReference(WC.Border.BackgroundProperty, "B.Back");
+            Content = b;
+            PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
         }
 
+        /// <summary>The first added button is the main one and stands at the right end.</summary>
         public WC.Button AddButton(string text, string style, Action click)
         {
-            var b = new WC.Button { Content = text, MinWidth = 120, Margin = new Thickness(Footer.Children.Count > 0 ? 8 : 0, 0, 0, 0) };
+            var b = new WC.Button { Content = text, MinWidth = 100, Margin = new Thickness(8, 0, 0, 0) };
             if (style != null) b.Style = Fluent.St(style);
             if (click != null) b.Click += (s, e) => click();
-            Footer.Children.Add(b);
+            Footer.Children.Insert(0, b);
             return b;
         }
 
@@ -53,7 +62,7 @@ namespace FoxideDisk
         public void Close(DR r) { Result = r; try { DialogResult = r == DR.OK || r == DR.Yes; } catch { Close(); } }
     }
 
-    /// <summary>Message boxes and small questions in the Fluent style (replacement for MessageBox.Show).</summary>
+    /// <summary>Message boxes and small questions (replacement for MessageBox.Show).</summary>
     public static class FxMessage
     {
         static Window Owner(object owner)
@@ -63,29 +72,14 @@ namespace FoxideDisk
             return w != null && w.IsVisible ? w : null;
         }
 
-        static FrameworkElement Head(BannerKind kind, string title)
-        {
-            var g = new WC.DockPanel { LastChildFill = true };
-            if (kind != BannerKind.Info)
-            {
-                string glyph = kind == BannerKind.Success ? "" : kind == BannerKind.Warning ? "" : "";
-                string brush = kind == BannerKind.Success ? "B.Ok" : kind == BannerKind.Warning ? "B.Warn" : "B.Bad";
-                var ic = U.Icon(glyph, 20, brush);
-                ic.Margin = new Thickness(0, 2, 12, 0); ic.VerticalAlignment = VerticalAlignment.Top;
-                WC.DockPanel.SetDock(ic, WC.Dock.Left);
-                g.Children.Add(ic);
-            }
-            var t = U.Text(title, 20, "B.Text", true);
-            t.FontFamily = Fluent.Display;
-            g.Children.Add(t);
-            return g;
-        }
-
         static Dlg Make(object owner, string caption, string text, BannerKind kind, double width = 0)
         {
-            var d = new Dlg(Owner(owner), caption, width > 0 ? width : (text != null && text.Length > 220 ? 560 : 460));
-            d.Body.Children.Add(Head(kind, caption));
-            if (!string.IsNullOrEmpty(text)) d.Body.Children.Add(U.M(U.Text(text, 14, "B.Text"), 0, 12, 0, 0));
+            var d = new Dlg(Owner(owner), caption, width > 0 ? width : (text != null && text.Length > 220 ? 540 : 440), kind);
+            if (!string.IsNullOrEmpty(text))
+            {
+                var t = U.M(U.Text(text, 14, "B.Text2"), 0, 0, 10, 0); t.LineHeight = 20;
+                d.Body.Children.Add(new WC.ScrollViewer { Content = t, MaxHeight = 420, VerticalScrollBarVisibility = WC.ScrollBarVisibility.Auto, Focusable = false });
+            }
             return d;
         }
 
@@ -134,6 +128,19 @@ namespace FoxideDisk
         public static bool Confirm(object owner, string caption, string text, string okText, bool danger)
         {
             return Ask(owner, caption, text, danger ? BannerKind.Danger : BannerKind.Info, okText, danger);
+        }
+
+        /// <summary>Confirmation with a scrolled block of details under the text (release notes).</summary>
+        public static bool ConfirmWith(object owner, string caption, string text, string title, FrameworkElement details, string okText)
+        {
+            var d = Make(owner, caption, text, BannerKind.Info, 560);
+            d.Body.Children.Add(U.M(U.Text(title, 13, "B.Text", true), 0, 16, 0, 7));
+            var box = new WC.Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 4, 4, 10), Child = new WC.ScrollViewer { Content = U.M(details, 0, 0, 14, 0), MaxHeight = 300, VerticalScrollBarVisibility = WC.ScrollBarVisibility.Auto } };
+            box.SetResourceReference(WC.Border.BackgroundProperty, "B.Card");
+            d.Body.Children.Add(box);
+            d.AddButton(okText, "Accent", () => d.Close(DR.OK)).IsDefault = true;
+            d.AddButton(L.T("Отмена"), null, () => d.Close(DR.Cancel)).IsCancel = true;
+            return d.Run() == DR.OK;
         }
 
         static FrameworkElement FormRow(string label, FrameworkElement ctl, double labelW)
@@ -194,14 +201,10 @@ namespace FoxideDisk
                 : string.Join(", ", d.Partitions.Select(p => (p.Letter != '\0' ? p.Letter + ": " : "") + p.Type + " " + DiskService.FormatSize(p.Size)));
             string what = o.Describe();
             if (o.ZeroFill) what += " " + L.T("Диск будет полностью перезаписан нулями — это может занять несколько часов.");
-            var dlg = new Dlg(owner, L.T("Подтверждение — Foxide Helper"), 560);
+            var dlg = new Dlg(owner, L.F("Стереть диск {0}?", d.Number), 520, BannerKind.Danger);
             Dialog = dlg;
-            var head = new WC.DockPanel();
-            var ic = U.Icon("", 20, "B.Bad"); ic.Margin = new Thickness(0, 2, 12, 0); ic.VerticalAlignment = VerticalAlignment.Top;
-            WC.DockPanel.SetDock(ic, WC.Dock.Left); head.Children.Add(ic);
-            var t = U.Text(L.F("Стереть диск {0}?", d.Number), 20, "B.Text", true); t.FontFamily = Fluent.Display; head.Children.Add(t);
-            dlg.Body.Children.Add(head);
-            dlg.Body.Children.Add(U.M(U.Text(L.F("{0}, {1}.\nРазделы: {2}.\n\nВСЕ данные будут удалены без возможности восстановления. {3}", d.Model, DiskService.FormatSize(d.Size), parts, what)), 0, 12, 0, 0));
+            var body = U.Text(L.F("{0}, {1}.\nРазделы: {2}.\n\nВСЕ данные будут удалены без возможности восстановления. {3}", d.Model, DiskService.FormatSize(d.Size), parts, what), 14, "B.Text2"); body.LineHeight = 20;
+            dlg.Body.Children.Add(body);
             dlg.Body.Children.Add(U.M(U.Text(L.F("Для подтверждения введите номер диска: {0}", expected), 14, "B.Text", true), 0, 16, 0, 8));
             var box = new Ui.TextBox { FontSize = 16 };
             dlg.Body.Children.Add(box);

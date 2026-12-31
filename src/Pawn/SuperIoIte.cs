@@ -179,6 +179,31 @@ namespace FoxideDisk
             if (valid && (v & 0x60) != 0) Wr(0x06, v & 0x9F);
         }
 
+        double VoltStep
+        {
+            get
+            {
+                switch (chip)
+                {
+                    case 0x8705: case 0x8712: case 0x8716: case 0x8718: case 0x8720: case 0x8726: return 0.016;
+                    case 0x8625: case 0x8655: case 0x8665: case 0x8733: case 0x8695: case 0x8790: return 0.0109;
+                }
+                return 0.012;
+            }
+        }
+
+        public override string GetSaved(int i)
+        {
+            return i < pwmCount && saved[i] ? savedCtrl[i] + "," + (savedMain[i] ? 1 : 0) + "," + savedExt[i] : null;
+        }
+
+        public override void SetSaved(int i, string state)
+        {
+            var p = state.Split(',');
+            if (i >= pwmCount || p.Length != 3) return;
+            savedCtrl[i] = byte.Parse(p[0]); savedMain[i] = p[1] == "1"; savedExt[i] = byte.Parse(p[2]); saved[i] = true;
+        }
+
         bool Locked(Action a) { return PawnIo.WithMutex(PawnIo.IsaBusMutex, MutexWait, a); }
 
         // ------------------------------------------------------------------------------------------------ reading
@@ -197,7 +222,7 @@ namespace FoxideDisk
                     {
                         int v = (sbyte)Rd(0x29 + i, out valid);
                         if (valid && v > 0 && v < 127)
-                            nv.Add(new BoardValue { Name = L.F("Датчик платы {0}", i + 1), Value = v, Kind = "temp" });
+                            nv.Add(new BoardValue { Name = L.F("Датчик платы {0}", i + 1), Value = v, Kind = "temp", Idx = i });
                     }
                     for (int i = 0; i < fanCount; i++)
                     {
@@ -240,6 +265,15 @@ namespace FoxideDisk
                             f.Manual = saved[i];
                         }
                         nf.Add(f);
+                    }
+                    // voltage inputs 0x20…0x28: the board wiring (dividers) is unknown, so the pin voltage is shown;
+                    // input 8 is the CMOS battery, halved inside the chip
+                    for (int i = 0; i < 9; i++)
+                    {
+                        double v = Rd(0x20 + i, out valid) * VoltStep;
+                        if (valid && v > 0)
+                            nv.Add(new BoardValue { Name = i == 8 ? L.T("Батарейка CMOS") : i == 7 ? L.T("+3.3 V дежурное") : L.F("Напряжение {0}", i + 1),
+                                Value = Math.Round(i == 8 ? v * 2 : v, 3), Kind = "voltage", Idx = i });
                     }
                 }
                 catch (Exception ex) { err = ex; }

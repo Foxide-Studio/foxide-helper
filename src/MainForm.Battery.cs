@@ -99,7 +99,7 @@ namespace FoxideDisk
             card.Controls.Add(FormRow(L.T("Нагрузка"), cLoad, 190));
             var start = new FlatButton(L.T("Запустить"), BtnKind.Primary, "");
             var stop = new FlatButton(L.T("Остановить"), BtnKind.Secondary) { Enabled = false };
-            card.Controls.Add(new Row { MinHeight = 38 }.Add(start, 160).Add(stop, 130).Add(new Panel(), -1));
+            card.HeadRight = StartStop(start, stop);
             var prog = new ProgressLine();
             var status = new TextBlock(L.T("Отключите зарядку, чтобы начать проверку."), TStyle.Muted) { Single = true };
             card.Controls.Add(prog);

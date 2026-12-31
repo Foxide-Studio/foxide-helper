@@ -11,8 +11,8 @@ using FoxideDisk.Ui;
 [assembly: AssemblyDescription("Disk, memory and CPU/GPU toolkit for Windows")]
 [assembly: AssemblyCompany("Foxide Studio")]
 [assembly: AssemblyCopyright("© 2026 Foxide Studio")]
-[assembly: AssemblyVersion("1.4.2.0")]
-[assembly: AssemblyFileVersion("1.4.2.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 
 namespace FoxideDisk
 {
@@ -45,10 +45,14 @@ namespace FoxideDisk
                 foreach (var a in args)
                 {
                     if (a.StartsWith("--scroll=")) int.TryParse(a.Substring(9), out Demo.ScrollY);
+                    double num;
+                    if (a.StartsWith("--w=") && double.TryParse(a.Substring(4), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out num)) Demo.W = num;
+                    if (a.StartsWith("--h=") && double.TryParse(a.Substring(4), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out num)) Demo.H = num;
+                    if (a.StartsWith("--scale=") && double.TryParse(a.Substring(8), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out num)) Demo.ShotScale = num;
                     if (a == "--open-sensors") Demo.OpenSensors = true;
                     if (a.StartsWith("--lang=")) Demo.Lang = a.Substring(7);
                 }
-                args = Array.FindAll(args, a => !a.StartsWith("--scroll=") && a != "--open-sensors" && !a.StartsWith("--lang="));
+                args = Array.FindAll(args, a => !a.StartsWith("--scroll=") && !a.StartsWith("--w=") && !a.StartsWith("--h=") && !a.StartsWith("--scale=") && a != "--open-sensors" && !a.StartsWith("--lang="));
                 Fluent.NoMica = true;
             }
             Settings.Load();
@@ -56,10 +60,12 @@ namespace FoxideDisk
             if (Demo.Lang != null) L.Lang = L.Normalize(Demo.Lang);
             if (Demo.On) Demo.PrepareSettings();
 
+            if (args.Length >= 1 && args[0] == "--sensors") return SensorServer.Run(args);      // headless sensor service, no window
             if (args.Length >= 2 && (args[0] == "--dump" || args[0] == "--shot")) Telemetry.Off = true;
             if (args.Length >= 2 && args[0] == "--dump") return Dump(args[1]);
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Fluent.AccentMode = Settings.Accent;
             Fluent.Init(app, Settings.ThemeMode == 2 ? "dark" : Settings.ThemeMode == 1 ? "light" : "system");
             Theme.Init(1f);
             Theme.Set(Settings.ThemeMode);
@@ -83,7 +89,7 @@ namespace FoxideDisk
 
             // single instance: a second launch just brings the running one to the front
             bool created;
-            using (var showEvent = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, @"Local\FoxideHelper.Show", out created))
+            using (var showEvent = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, @"Local\FoxideHelper.Show" + (Environment.GetEnvironmentVariable("FH_DATA_DIR") != null ? ".check" : ""), out created))
             {
                 if (!created)
                 {
@@ -169,6 +175,9 @@ namespace FoxideDisk
             double w = Demo.On ? Demo.Width / scale : 1200, h = Demo.On ? Demo.Height / scale : 780;
             int hh;
             if (args.Length > 6 && int.TryParse(args[6], out hh)) h = hh;
+            if (Demo.W > 0) w = Demo.W;
+            if (Demo.H > 0) h = Demo.H;
+            if (Demo.ShotScale > 0) scale = Demo.ShotScale;
             f.Width = w; f.Height = h;
             int code = 0;
             f.DisksLoaded += (s, e) =>
@@ -191,7 +200,7 @@ namespace FoxideDisk
                         {
                             var root = (FrameworkElement)f.Content;
                             if (Demo.ScrollY > 0) { f.ScrollPage(Demo.ScrollY); }
-                            Demo.Save(root, w, h - 32, scale, args[1]);
+                            Demo.Save(root, w, h, scale, args[1]);
                         }
                     }
                     catch (Exception ex) { Console.Error.WriteLine(ex); code = 2; }

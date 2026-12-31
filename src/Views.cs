@@ -13,27 +13,6 @@ using Control = System.Windows.FrameworkElement;
 
 namespace FoxideDisk
 {
-    public class LogoHeader : FxControl
-    {
-        static System.Windows.Media.ImageSource img;
-        public LogoHeader() { Height = 66; }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = Prep(e);
-            int s = 32;
-            if (img == null) try { img = Fluent.Img(Logo.Render(96)); } catch { }
-            if (Width < 120)
-            {
-                if (img != null) g.DrawImage(img, (Width - s) / 2f, (Height - s) / 2f, s, s);
-                return;
-            }
-            if (img != null) g.DrawImage(img, 6, (Height - s) / 2f, s, s);
-            int x = 6 + s + 12;
-            DrawT(g, "Foxide Helper", Theme.Section, new Rectangle(x, Height / 2 - 21, Width - x, 22), Theme.P.Text, LeftMid);
-            DrawT(g, L.T("Диски, память, нагрузка"), Theme.Small, new Rectangle(x, Height / 2 + 1, Width - x, 18), Theme.P.Muted, LeftMid);
-        }
-    }
-
     public static class Look
     {
         public static Color HealthColor(HealthState h)
@@ -56,6 +35,9 @@ namespace FoxideDisk
         {
             return pct >= 70 ? Theme.P.Success : pct >= 40 ? Theme.P.Warning : Theme.P.Danger;
         }
+
+        /// <summary>Colour of the usage number: plain until the disk is nearly full.</summary>
+        public static Color UsageText(double f) { return f >= .85 ? UsageColor(f) : Theme.P.Text; }
 
         public static Color UsageColor(double f)
         {
@@ -82,147 +64,97 @@ namespace FoxideDisk
         }
     }
 
+    /// <summary>Disk in the list: colour tile, model, state, usage. A click opens the disk; removable disks have an eject button in the corner.</summary>
     public class DiskCard : FxControl
     {
         public readonly DiskInfo Disk;
-        bool selected, hover;
-        public bool Selected { get { return selected; } set { selected = value; Invalidate(); } }
-
-        public bool CanEject;
+        public readonly bool CanEject;
         public bool Ejecting;
         public event EventHandler EjectClicked;
-        bool iconHover, downOnIcon;
+        bool hover, ejHover, downOnEject;
         readonly string issue;   // DiskIssues.Badge: first problem of the disk, null when fine
 
         public DiskCard(DiskInfo d)
         {
             issue = DiskIssues.Badge(d);
-            Disk = d; Height = Theme.Dp(d.VolumesSize > 0 ? (issue != null ? 126 : 108) : 102); Cursor = Cursors.Hand;
+            Disk = d; Height = 124; Cursor = Cursors.Hand; Focusable = true; FocusVisualStyle = Fluent.St("FocusVis");
             CanEject = d.Kind == DiskKind.Removable && !d.IsProtected;
+            System.Windows.Automation.AutomationProperties.SetName(this, d.Model.Length > 0 ? d.Model : L.F("Диск {0}", d.Number));
         }
 
-        RectangleF IconRect
-        {
-            get { float cs = Theme.Dpf(40); return new RectangleF(Theme.Dpf(14), (Height - cs) / 2f, cs, cs); }
-        }
+        RectangleF EjectRect { get { return new RectangleF(Width - 42, 10, 32, 32); } }
 
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; iconHover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { hover = ejHover = false; Invalidate(); }
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            base.OnMouseMove(e);
-            bool ih = CanEject && IconRect.Contains(e.Location);
-            if (ih != iconHover) { iconHover = ih; Invalidate(); }
+            bool h = CanEject && EjectRect.Contains(e.Location);
+            if (h != ejHover) { ejHover = h; ToolTip = h ? L.T("Безопасно извлечь") : null; Invalidate(); }
         }
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            downOnIcon = CanEject && IconRect.Contains(e.Location);
-            base.OnMouseDown(e);
-        }
+        protected override void OnMouseDown(MouseEventArgs e) { downOnEject = CanEject && EjectRect.Contains(e.Location); }
         protected override void OnClick(EventArgs e)
         {
-            if (downOnIcon && CanEject)
+            if (downOnEject)
             {
-                downOnIcon = false;
+                downOnEject = false;
                 if (!Ejecting && EjectClicked != null) EjectClicked(this, EventArgs.Empty);
                 return;
             }
             base.OnClick(e);
         }
-
-        /// <summary>Eject symbol: triangle over a bar.</summary>
-        static void DrawEject(Graphics g, RectangleF r, Color c)
+        protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
         {
-            float w = r.Width, x = r.X, y = r.Y;
-            using (var b = new SolidBrush(c))
-            {
-                g.FillPolygon(b, new[] { new PointF(x + w * .5f, y + w * .12f), new PointF(x + w * .9f, y + w * .58f), new PointF(x + w * .1f, y + w * .58f) });
-                g.FillRectangle(b, x + w * .1f, y + w * .7f, w * .8f, w * .14f);
-            }
+            base.OnKeyDown(e);
+            if (e.Key == System.Windows.Input.Key.Enter || e.Key == System.Windows.Input.Key.Space) { downOnEject = false; e.Handled = true; OnClick(EventArgs.Empty); }
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = Prep(e); var P = Theme.P; var d = Disk;
-            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Color bg = selected ? Theme.Mix(P.Surface, P.Accent, P.Dark ? .14f : .07f)
-                     : hover && Enabled ? Theme.Mix(P.Surface, P.Text, .04f) : P.Surface;
-            Theme.FillRound(g, bg, r, Theme.Dpf(8));
-            Theme.DrawRound(g, selected ? P.Accent : P.Border, r, Theme.Dpf(8));
+            var bg = hover && !ejHover ? Theme.Over(Color.FromArgb(P.Dark ? 0x10FFFFFFu : 0x08000000u), P.Surface) : P.Surface;
+            Theme.FillRound(g, bg, new RectangleF(0, 0, Width, Height), 12);
 
-            var cr = IconRect;
-            if (iconHover && Enabled)
+            var c = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(MainForm.DiskTile(d));
+            g.Dc.DrawRoundedRectangle(new System.Windows.Media.LinearGradientBrush(Fluent.Mix(c, System.Windows.Media.Colors.White, 0.16), c, 90), null, new System.Windows.Rect(14, 14, 38, 38), 9.5, 9.5);
+            TextRenderer.DrawIcon(g.Dc, MainForm.DiskIcon(d), 22, new RectangleF(14, 14, 38, 38), Color.White, CenterMid);
+
+            int x = 64, w = Width - x - 14 - (CanEject ? 34 : 0);
+            DrawT(g, d.Model.Length > 0 ? d.Model : L.F("Диск {0}", d.Number), Theme.Bold, new Rectangle(x, 13, w, 20), P.Text, LeftMid);
+            DrawT(g, DiskService.FormatSize(d.Size) + "  ·  " + d.KindName + (d.Letters.Length > 0 ? "  ·  " + d.Letters : "") + (d.IsProtected ? L.T("  ·  системный") : ""),
+                Theme.Small, new Rectangle(x, 34, w, 18), P.Muted, LeftMid);
+            if (CanEject)
             {
-                Theme.FillRound(g, P.Accent, cr, Theme.Dpf(8));
-                float es = Theme.Dpf(18);
-                DrawEject(g, new RectangleF(cr.X + (cr.Width - es) / 2, cr.Y + (cr.Height - es) / 2 + Theme.Dpf(1), es, es), P.AccentText);
+                var er = EjectRect;
+                if (ejHover) Theme.FillRound(g, P.Surface2, er, 8);
+                TextRenderer.DrawIcon(g.Dc, "eject", 17, er, Ejecting ? P.Muted : P.Text, CenterMid);
+            }
+
+            // state in words and by a dot, then the temperature; a problem of the disk replaces the state line
+            int y = 62; float dot = 8;
+            if (Ejecting) DrawT(g, L.T("Извлечение…"), Theme.Small, new Rectangle(14, y, Width - 28, 18), P.Muted, LeftMid);
+            else if (issue != null)
+            {
+                TextRenderer.DrawIcon(g.Dc, "warn", 14, new RectangleF(14, y + 2, 14, 14), P.Warning, CenterMid);
+                DrawT(g, issue, Theme.Small, new Rectangle(34, y, Width - 48, 18), P.Warning, LeftMid);
             }
             else
             {
-                Theme.FillRound(g, Theme.Mix(P.Surface, P.Accent, P.Dark ? .22f : .13f), cr, Theme.Dpf(8));
-                DrawT(g, DiskService.KindGlyph(d.Kind), Theme.Glyph(14f), Rectangle.Round(cr), P.Accent, CenterMid);
-                if (CanEject)
-                {
-                    // small eject badge in the corner so the action is discoverable
-                    float bs = Theme.Dpf(17);
-                    var br = new RectangleF(cr.Right - bs + Theme.Dpf(4), cr.Bottom - bs + Theme.Dpf(4), bs, bs);
-                    using (var b = new SolidBrush(bg)) g.FillEllipse(b, br.X - 2, br.Y - 2, br.Width + 4, br.Height + 4);
-                    using (var b = new SolidBrush(Ejecting ? P.Muted : P.Accent)) g.FillEllipse(b, br);
-                    float es = bs * .56f;
-                    DrawEject(g, new RectangleF(br.X + (bs - es) / 2, br.Y + (bs - es) / 2 + 0.5f, es, es), P.AccentText);
-                }
-            }
-
-            int x = Theme.Dp(66), w = Width - x - Theme.Dp(12);
-            Color fg = Enabled ? P.Text : P.Muted;
-            DrawT(g, d.Model.Length > 0 ? d.Model : L.F("Диск {0}", d.Number), Theme.Bold, new Rectangle(x, Theme.Dp(12), w, Theme.Dp(20)), fg, LeftMid);
-            DrawT(g, L.F("Диск {0}", d.Number) + " · " + DiskService.FormatSize(d.Size) + " · " + d.KindName + (d.Rpm > 1 ? " · " + L.F("{0} об/мин", d.Rpm) : ""),
-                Theme.Small, new Rectangle(x, Theme.Dp(33), w, Theme.Dp(18)), P.Muted, LeftMid);
-
-            float dot = Theme.Dpf(8);
-            int y3 = Theme.Dp(54);
-            using (var b = new SolidBrush(Look.HealthColor(d.Health)))
-                g.FillEllipse(b, x, y3 + Theme.Dpf(9) - dot / 2, dot, dot);
-            // "Исправен 94 %" (health colour) · "35 °C" (temperature colour) · rest muted
-            int lx = x + Theme.Dp(14), lw = w - Theme.Dp(14);
-            var segs = new List<KeyValuePair<string, Color>>();
-            if (Ejecting) segs.Add(new KeyValuePair<string, Color>(L.T("Извлечение…"), P.Muted));
-            else
-            {
-                segs.Add(new KeyValuePair<string, Color>(DiskService.HealthName(d.Health) + (d.HealthPercent.HasValue ? " " + d.HealthPercent + " %" : ""),
-                    d.Health == HealthState.Good || d.Health == HealthState.Unknown ? P.Muted : Look.HealthColor(d.Health)));
+                using (var b = new SolidBrush(Look.HealthColor(d.Health))) g.FillEllipse(b, 16, y + 9 - dot / 2, dot, dot);
+                string st = DiskService.HealthName(d.Health) + (d.HealthPercent.HasValue ? " " + d.HealthPercent + " %" : "");
+                int sw = TextRenderer.MeasureText(st, Theme.Small).Width + 1;
+                DrawT(g, st, Theme.Small, new Rectangle(32, y, Math.Min(sw, Width - 46), 18), d.Health == HealthState.Good || d.Health == HealthState.Unknown ? P.Text : Look.HealthColor(d.Health), LeftMid);
                 if (d.TempC.HasValue)
-                    segs.Add(new KeyValuePair<string, Color>("  ·  " + d.TempC + " °C", d.TempC >= d.TempWarn ? Look.TempColor(d, d.TempC.Value) : P.Muted));
-                string tail = (d.IsProtected ? L.T("  ·  системный") : "") + (d.Letters.Length > 0 ? "  ·  " + d.Letters : "");
-                if (tail.Length > 0) segs.Add(new KeyValuePair<string, Color>(tail, P.Muted));
-            }
-            foreach (var sg in segs)
-            {
-                int sw = TextRenderer.MeasureText(g, sg.Key, Theme.Small, new Size(int.MaxValue, 100), TextFormatFlags.NoPadding).Width;
-                if (lw <= 0) break;
-                DrawT(g, sg.Key, Theme.Small, new Rectangle(lx, y3, lw, Theme.Dp(18)), sg.Value, LeftMid);
-                lx += sw; lw -= sw;
+                    DrawT(g, d.TempC + " °C", Theme.Small, new Rectangle(Width - 94, y, 80, 18), d.TempC >= d.TempWarn ? Look.TempColor(d, d.TempC.Value) : P.Muted, RightMid);
             }
 
             if (d.VolumesSize > 0)
             {
                 double f = d.UsedFraction;
-                int y4 = Theme.Dp(76), pw = Theme.Dp(40);
-                DrawT(g, L.F("Занято {0} из {1}", DiskService.FormatSize(d.VolumesUsed), DiskService.FormatSize(d.VolumesSize)),
-                    Theme.Small, new Rectangle(x, y4, w - pw, Theme.Dp(16)), P.Muted, LeftMid);
-                DrawT(g, (int)Math.Round(f * 100) + " %", Theme.Small, new Rectangle(x + w - pw, y4, pw, Theme.Dp(16)), Look.UsageColor(f), RightMid);
-                Look.DrawUsageBar(g, new RectangleF(x, y4 + Theme.Dpf(19), w, Theme.Dpf(5)), f);
+                DrawT(g, L.F("Занято {0} из {1}", DiskService.FormatSize(d.VolumesUsed), DiskService.FormatSize(d.VolumesSize)), Theme.Small, new Rectangle(14, 84, Width - 78, 18), P.Muted, LeftMid);
+                DrawT(g, (int)Math.Round(f * 100) + " %", Theme.Small, new Rectangle(Width - 64, 84, 50, 18), f >= .85 ? Look.UsageColor(f) : P.Muted, RightMid);
+                Look.DrawUsageBar(g, new RectangleF(14, 106, Width - 28, 5), f);
             }
-            // problem line (DiskIssues): "Не инициализирован", "Не распределено 120 ГБ", … — or the size of a disk without volumes
-            int yi = Theme.Dp(d.VolumesSize > 0 ? 102 : 76);
-            if (issue != null)
-            {
-                DrawT(g, "", Theme.Glyph(9f), new Rectangle(x, yi, Theme.Dp(16), Theme.Dp(18)), P.Warning, LeftMid);
-                DrawT(g, issue, Theme.Small, new Rectangle(x + Theme.Dp(18), yi, w - Theme.Dp(18), Theme.Dp(18)), P.Warning, LeftMid | TextFormatFlags.EndEllipsis);
-            }
-            else if (d.VolumesSize == 0)
-                DrawT(g, L.F("Нет томов  ·  объём {0}", DiskService.FormatSize(d.Size)), Theme.Small, new Rectangle(x, yi, w, Theme.Dp(18)), P.Muted, LeftMid);
+            else DrawT(g, L.T("Томов с буквой нет"), Theme.Small, new Rectangle(14, 84, Width - 28, 18), P.Muted, LeftMid);
         }
     }
 
@@ -271,7 +203,7 @@ namespace FoxideDisk
                 if (w > Theme.Dp(46))
                 {
                     DrawT(g, t1, Theme.Bold, new Rectangle(rr.X + 4, rr.Y + Theme.Dp(9), rr.Width - 8, Theme.Dp(20)), tc, CenterMid | TextFormatFlags.EndEllipsis);
-                    DrawT(g, t2, Theme.Small, new Rectangle(rr.X + 4, rr.Y + Theme.Dp(29), rr.Width - 8, Theme.Dp(18)), onColor ? Color.FromArgb(230, 255, 255, 255) : P.Muted, CenterMid | TextFormatFlags.EndEllipsis);
+                    DrawT(g, t2, Theme.Small, new Rectangle(rr.X + 4, rr.Y + Theme.Dp(29), rr.Width - 8, Theme.Dp(18)), onColor ? Color.FromArgb(235, 255, 255, 255) : P.Text, CenterMid | TextFormatFlags.EndEllipsis);
                 }
                 x += w + gap;
             }
@@ -373,7 +305,7 @@ namespace FoxideDisk
                 {
                     if (c == 0)
                     {
-                        var sw = new RectangleF(x + 2, y + RowH / 2f - Theme.Dpf(6), Theme.Dpf(12), Theme.Dpf(8));
+                        var sw = new RectangleF(x + 2, y + RowH / 2f - Theme.Dpf(3.5f), Theme.Dpf(12), Theme.Dpf(8));
                         Theme.FillRound(g, colors[i], sw, Theme.Dpf(3));
                         if (p.IsGap) Theme.DrawRound(g, P.Border, sw, Theme.Dpf(3));
                     }
@@ -435,28 +367,6 @@ namespace FoxideDisk
         }
     }
 
-    /// <summary>Clickable card title with a collapse chevron.</summary>
-    public class CardHeader : FxControl
-    {
-        bool collapsed, hover;
-        public bool Collapsed { get { return collapsed; } set { collapsed = value; Invalidate(); } }
-        public CardHeader(string title) { Text = title; Height = Theme.Dp(28); Cursor = Cursors.Hand; }
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = Prep(e); var P = Theme.P;
-            string hint = collapsed ? L.T("Развернуть") : L.T("Свернуть");
-            int hw = TextRenderer.MeasureText(hint, Theme.Small).Width;
-            int gw = Theme.Dp(28);
-            var hr = new RectangleF(Width - hw - gw - Theme.Dp(10), 0, hw + gw + Theme.Dp(10), Height);
-            if (hover) Theme.FillRound(g, Theme.Mix(BackColor, P.Text, .06f), hr, Theme.Dpf(6));
-            DrawT(g, Text, Theme.Section, new Rectangle(0, 0, (int)hr.X - Theme.Dp(8), Height), P.Text, LeftMid);
-            DrawT(g, hint, Theme.Small, new Rectangle((int)hr.X + Theme.Dp(8), 0, hw, Height), hover ? P.Text : P.Muted, LeftMid);
-            DrawT(g, collapsed ? "" : "", Theme.Glyph(9f), new Rectangle(Width - gw, 0, gw, Height), hover ? P.Accent : P.Muted, CenterMid);
-        }
-    }
-
     /// <summary>Plain read-only table. Column widths in dp; negative = proportional fill.</summary>
     public class SimpleTable : FxControl, IAutoHeight
     {
@@ -509,7 +419,7 @@ namespace FoxideDisk
             double f = (double)used / st.Total;
             DrawT(g, L.F("Занято {0} из {1}", DiskService.FormatSize(used), DiskService.FormatSize(st.Total)), Theme.Section,
                 new Rectangle(0, 0, Width - Theme.Dp(70), Theme.Dp(26)), P.Text, LeftMid);
-            DrawT(g, st.Load + " %", Theme.Section, new Rectangle(Width - Theme.Dp(70), 0, Theme.Dp(70), Theme.Dp(26)), Look.UsageColor(f), RightMid);
+            DrawT(g, st.Load + " %", Theme.Section, new Rectangle(Width - Theme.Dp(70), 0, Theme.Dp(70), Theme.Dp(26)), Look.UsageText(f), RightMid);
             Look.DrawUsageBar(g, new RectangleF(0, Theme.Dpf(32), Width - 1, Theme.Dpf(12)), f);
             DrawT(g, L.F("Свободно {0}   ·   выделено программам (commit) {1} из {2} с учётом файла подкачки",
                 DiskService.FormatSize(st.Available), DiskService.FormatSize(st.CommitTotal), DiskService.FormatSize(st.CommitLimit)),
@@ -659,7 +569,6 @@ namespace FoxideDisk
             var sc = Look.HealthColor(d.Health);
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             Theme.FillRound(g, Theme.Mix(P.Surface, sc, P.Dark ? .10f : .05f), r, Theme.Dpf(8));
-            Theme.DrawRound(g, Theme.Mix(P.Border, sc, .35f), r, Theme.Dpf(8));
 
             // ring
             float th = Theme.Dpf(11);
@@ -784,7 +693,7 @@ namespace FoxideDisk
                 int W = Width - ob;
                 DrawT(g, it.Name, it.Total ? Theme.Bold : Theme.Body, new Rectangle(0, y + Theme.Dp(4), W - rw - pw - Theme.Dp(8), Theme.Dp(20)), P.Text, LeftMid);
                 DrawT(g, right, Theme.Small, new Rectangle(W - rw - pw, y + Theme.Dp(4), rw, Theme.Dp(20)), P.Muted, RightMid);
-                DrawT(g, (int)Math.Round(f * 100) + " %", Theme.Bold, new Rectangle(W - pw, y + Theme.Dp(4), pw, Theme.Dp(20)), Look.UsageColor(f), RightMid);
+                DrawT(g, (int)Math.Round(f * 100) + " %", Theme.Bold, new Rectangle(W - pw, y + Theme.Dp(4), pw, Theme.Dp(20)), Look.UsageText(f), RightMid);
                 Look.DrawUsageBar(g, new RectangleF(0, y + Theme.Dpf(28), W - 1, Theme.Dpf(it.Total ? 10 : 7)), f);
                 if (it.Letter != '\0')
                 {

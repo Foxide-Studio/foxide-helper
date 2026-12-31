@@ -26,17 +26,7 @@ namespace FoxideDisk
 {
     public partial class MainForm : FluentWindow
     {
-        // layout
-        WC.Grid sidebar, listPanel, mainCol;
-        WC.Border content, headerPanel, updHost;
-        WC.ScrollViewer pageScroll, listScroll, navScroll;
-        Stack navStack, navBottom, listTop, listStack, header, page;
-        TextBlock listTitle, hTitle, hSub;
-        Row tabsRow;
-        FlatButton btnRefresh, btnCollapse;
-        TextBlock sectionsLabel, adminLabel, systemLabel;
-        static readonly string[] SystemSections = { "home", "settings", "ram", "cpu", "gpu", "battery", "cooling", "accessories" };
-        bool DiskSection { get { return Array.IndexOf(SystemSections, section) < 0; } }
+        static readonly string[] SystemSections = { "home", "settings", "background", "updates", "about", "ram", "cpu", "gpu", "cooling", "accessories" };
         readonly ToolTip tip = new ToolTip();
 
         // live temperature
@@ -47,9 +37,6 @@ namespace FoxideDisk
         TempChart liveChart;
         TextBlock liveStats;
         string liveSig;
-        readonly Dictionary<string, FlatButton> nav = new Dictionary<string, FlatButton>();
-        readonly List<FlatButton> tabs = new List<FlatButton>();
-
         // state
         List<DiskInfo> disks = new List<DiskInfo>();
         DiskInfo sel;
@@ -66,7 +53,6 @@ namespace FoxideDisk
 
         static readonly string[] SectionIds = { "all", "ssd", "hdd", "usb", "other" };
         static readonly string[] SectionNames = { L.T("Все диски"), "SSD", "HDD", L.T("USB и карты памяти"), L.T("Другие") };
-        static readonly string[] SectionGlyphs = { "", "", "", "", "" };
         static readonly string[] TabIds = { "overview", "health", "speed", "wipe" };
         static readonly string[] TabNames = { L.T("Обзор"), L.T("Здоровье"), L.T("Скорость"), L.T("Очистка") };
 
@@ -74,10 +60,11 @@ namespace FoxideDisk
         {
             Title = "Foxide Helper";
             Width = 1200; Height = 780;
-            MinWidth = 980; MinHeight = 620;
+            MinWidth = 720; MinHeight = 520;
             WindowStartupLocation = W.WindowStartupLocation.CenterScreen;
 
             BuildShell();
+            RestoreSize();
             SystemEvents.UserPreferenceChanged += OnUserPrefChanged;
             devTimer.Tick += (s, e) => { devTimer.Stop(); if (!busy) RefreshDisks(); };
             tempTimer.Interval = Settings.TempIntervalSec * 1000;
@@ -96,153 +83,6 @@ namespace FoxideDisk
         public bool IsDisposed { get { return closed; } }
         bool closed;
 
-        // ---------------------------------------------------------------- shell
-        static WC.Grid Cols(params W.GridLength[] w)
-        {
-            var g = new WC.Grid();
-            foreach (var x in w) g.ColumnDefinitions.Add(new WC.ColumnDefinition { Width = x });
-            return g;
-        }
-        static readonly W.GridLength Star = new W.GridLength(1, W.GridUnitType.Star);
-        static readonly W.GridLength AutoLen = W.GridLength.Auto;
-        static WC.ScrollViewer Scroll(W.UIElement c)
-        {
-            return new WC.ScrollViewer { Content = c, VerticalScrollBarVisibility = WC.ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = WC.ScrollBarVisibility.Disabled, Focusable = false };
-        }
-
-        void BuildShell()
-        {
-            var root = Cols(AutoLen, Star);
-
-            // ---- sidebar (on Mica)
-            sidebar = new WC.Grid { Width = 232 };
-            sidebar.RowDefinitions.Add(new WC.RowDefinition { Height = Star });
-            sidebar.RowDefinitions.Add(new WC.RowDefinition { Height = AutoLen });
-            navStack = new Stack { Pad = 6, Gap = 2 };
-            navStack.Controls.Add(new LogoHeader());
-            btnCollapse = new FlatButton(L.T("Свернуть панель"), BtnKind.Nav, "");
-            btnCollapse.Click += (s, e) => SetSidebarCollapsed(!Settings.SidebarCollapsed, true);
-            navStack.Controls.Add(btnCollapse);
-            navStack.Controls.Add(new Panel { Height = 6 });
-            AddSysNav("home", L.T("Главная"), "");
-            navStack.Controls.Add(new Panel { Height = 10 });
-            sectionsLabel = new TextBlock(Cap(L.T("РАЗДЕЛЫ")), TStyle.Small) { Single = true, Margin = new W.Thickness(14, 0, 0, 2) };
-            navStack.Controls.Add(sectionsLabel);
-            for (int i = 0; i < SectionIds.Length; i++)
-            {
-                var b = new FlatButton(SectionNames[i], BtnKind.Nav, SectionGlyphs[i]);
-                string id = SectionIds[i];
-                b.Click += (s, e) => SelectSection(id);
-                nav[id] = b;
-                navStack.Controls.Add(b);
-            }
-            navStack.Controls.Add(new Panel { Height = 10 });
-            systemLabel = new TextBlock(Cap(L.T("СИСТЕМА")), TStyle.Small) { Single = true, Margin = new W.Thickness(14, 0, 0, 2) };
-            navStack.Controls.Add(systemLabel);
-            AddSysNav("ram", L.T("Оперативная память"), "");
-            AddSysNav("cpu", L.T("Процессор"), "");
-            AddSysNav("gpu", L.T("Видеокарта"), "");
-            AddSysNav("cooling", L.T("Охлаждение"), "");
-            AddSysNav("accessories", L.T("Аксессуары"), "");
-            navScroll = Scroll(navStack);
-            sidebar.Children.Add(navScroll);
-
-            navBottom = new Stack { Pad = 6, Gap = 2 };
-            bPatreon = new FlatButton(L.T("Поддержать на Patreon"), BtnKind.Nav, "");
-            bPatreon.Click += (s, e) => { Telemetry.Count("action.patreon_sidebar"); OpenUrl(PatreonUrl); };
-            navBottom.Controls.Add(bPatreon);
-            var bs = new FlatButton(L.T("Настройки"), BtnKind.Nav, "");
-            bs.Click += (s, e) => SelectSection("settings");
-            nav["settings"] = bs;
-            navBottom.Controls.Add(bs);
-            adminLabel = new TextBlock(Program.IsAdmin ? L.T("Права администратора: да") : L.T("Без прав администратора — очистка недоступна"), TStyle.Small) { Margin = new W.Thickness(14, 4, 8, 6) };
-            navBottom.Controls.Add(adminLabel);
-            WC.Grid.SetRow(navBottom, 1);
-            sidebar.Children.Add(navBottom);
-            root.Children.Add(sidebar);
-
-            // ---- content layer: rounded top-left corner, like the Windows 11 Settings app
-            content = new WC.Border { CornerRadius = new W.CornerRadius(8, 0, 0, 0), BorderThickness = new W.Thickness(1, 1, 0, 0) };
-            content.SetResourceReference(WC.Border.BackgroundProperty, "B.Layer");
-            content.SetResourceReference(WC.Border.BorderBrushProperty, "B.CardStroke");
-            WC.Grid.SetColumn(content, 1);
-            root.Children.Add(content);
-            var inner = Cols(AutoLen, Star);
-            content.Child = inner;
-
-            // disk list
-            listPanel = new WC.Grid { Width = 330 };
-            listPanel.RowDefinitions.Add(new WC.RowDefinition { Height = AutoLen });
-            listPanel.RowDefinitions.Add(new WC.RowDefinition { Height = Star });
-            var listLine = new WC.Border { BorderThickness = new W.Thickness(0, 0, 1, 0) };
-            listLine.SetResourceReference(WC.Border.BorderBrushProperty, "B.CardStroke");
-            WC.Grid.SetRowSpan(listLine, 2);
-            listPanel.Children.Add(listLine);
-            listTop = new Stack { Pad = 0, Margin = new W.Thickness(16, 14, 12, 6) };
-            listTitle = new TextBlock(L.T("Все диски"), TStyle.Section) { Single = true };
-            btnRefresh = new FlatButton("", BtnKind.Ghost, "");
-            btnRefresh.Click += (s, e) => RefreshDisks();
-            tip.SetToolTip(btnRefresh, L.T("Обновить список (F5)"));
-            listTop.Controls.Add(new Row { MinHeight = 38 }.Add(listTitle, -1).Add(btnRefresh, 36));
-            listPanel.Children.Add(listTop);
-            listStack = new Stack { Pad = 12, Gap = 6 };
-            listScroll = Scroll(listStack);
-            WC.Grid.SetRow(listScroll, 1);
-            listPanel.Children.Add(listScroll);
-            inner.Children.Add(listPanel);
-
-            // header + page
-            mainCol = new WC.Grid();
-            mainCol.RowDefinitions.Add(new WC.RowDefinition { Height = AutoLen });
-            mainCol.RowDefinitions.Add(new WC.RowDefinition { Height = AutoLen });
-            mainCol.RowDefinitions.Add(new WC.RowDefinition { Height = Star });
-            WC.Grid.SetColumn(mainCol, 1);
-            updHost = new WC.Border { Visibility = W.Visibility.Collapsed, Margin = new W.Thickness(28, 16, 28, 0) };
-            mainCol.Children.Add(updHost);
-
-            header = new Stack { Pad = 0, Gap = 2 };
-            hTitle = new TextBlock("", TStyle.Title) { Single = true };
-            hSub = new TextBlock("", TStyle.Subtitle) { Single = true };
-            tabsRow = new Row { Gap = 4, MinHeight = 40 };
-            for (int i = 0; i < TabNames.Length; i++)
-            {
-                var b = new FlatButton(TabNames[i], BtnKind.Tab);
-                int idx = i;
-                b.Click += (s, e) => SelectTab(idx);
-                tabs.Add(b);
-                tabsRow.Add(b, 100);
-            }
-            tabsRow.Add(new Panel(), -1);
-            header.Controls.Add(new Panel { Height = 14 });
-            header.Controls.Add(hTitle);
-            header.Controls.Add(hSub);
-            header.Controls.Add(new Panel { Height = 6 });
-            header.Controls.Add(tabsRow);
-            header.Controls.Add(BuildAccRow());
-            headerPanel = new WC.Border { Child = header, Padding = new W.Thickness(28, 0, 28, 0) };
-            WC.Grid.SetRow(headerPanel, 1);
-            mainCol.Children.Add(headerPanel);
-
-            page = new Stack { Pad = 28, Gap = 12 };
-            pageScroll = Scroll(page);
-            WC.Grid.SetRow(pageScroll, 2);
-            mainCol.Children.Add(pageScroll);
-            inner.Children.Add(mainCol);
-
-            Content = root;
-            SetSidebarCollapsed(Settings.SidebarCollapsed, false);
-        }
-
-        FlatButton bPatreon;
-        static string Cap(string s) { return s.Length < 2 ? s : s.Substring(0, 1) + s.Substring(1).ToLower(CultureInfo.CurrentCulture); }
-
-        void AddSysNav(string id, string text, string glyph)
-        {
-            var b = new FlatButton(text, BtnKind.Nav, glyph);
-            b.Click += (s, e) => SelectSection(id);
-            nav[id] = b;
-            navStack.Controls.Add(b);
-        }
         public const string PatreonUrl = "https://www.patreon.com/cw/FoxideStudio";
         public const string RepoUrl = "https://github.com/" + Updater.Repo;
 
@@ -251,25 +91,6 @@ namespace FoxideDisk
             try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
             catch (Exception ex) { FxMessage.Show(this, L.T("Не удалось открыть ссылку:") + " " + url + "\n\n" + ex.Message, "Foxide Helper", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
-
-        void SetSidebarCollapsed(bool collapsed, bool save)
-        {
-            Settings.SidebarCollapsed = collapsed;
-            if (save) Settings.Save();
-            sidebar.Width = collapsed ? 60 : 232;
-            sectionsLabel.Visible = !collapsed;
-            systemLabel.Visible = !collapsed;
-            adminLabel.Visible = !collapsed;
-            btnCollapse.Text = collapsed ? L.T("Развернуть панель") : L.T("Свернуть панель");
-            foreach (var b in nav.Values.Concat(new[] { btnCollapse, bPatreon }))
-            {
-                b.IconOnly = collapsed;
-                tip.SetToolTip(b, collapsed ? b.Text : null);
-            }
-            navStack.Invalidate();
-        }
-
-        void UpdateHeaderHeight() { }
 
         // ---------------------------------------------------------------- start / tray / background
         public bool StartHidden;
@@ -292,7 +113,7 @@ namespace FoxideDisk
         {
             if (started) return;
             started = true;
-            SelectSection(Demo.On && Environment.GetEnvironmentVariable("FH_SHOT_START") == "disks" ? "all" : "home", false);
+            SelectSection(Demo.On && Environment.GetEnvironmentVariable("FH_SHOT_START") == "disks" ? "all" : "home");
             InitTray();
             RefreshDisks();
             if (Settings.LiveTemp && !StartHidden) tempTimer.Start();
@@ -321,135 +142,9 @@ namespace FoxideDisk
                 };
             };
             Telemetry.Start();
-            if (!Demo.On) StartHwPoller();
+            if (!Demo.On) { StartHwPoller(); StartLights(false); }
             if (Demo.On && Environment.GetEnvironmentVariable("FH_SHOT_BANNER") == "1")
                 ShowUpdateBanner(new UpdateInfo { Version = "1.2.0", Notes = "" });
-        }
-
-        // ---------------------------------------------------------------- updates (GitHub Releases)
-        bool updBusy;
-        TextBlock updStatus;
-        string updLast;
-
-        void SetUpdStatus(string text)
-        {
-            updLast = text;
-            if (updStatus == null || updStatus.IsDisposed) return;
-            updStatus.Text = text;
-        }
-
-        /// <summary>manual = the button in Settings: report "up to date" and errors, ignore "skip this version".</summary>
-        async void CheckForUpdates(bool manual)
-        {
-            if (updBusy) return;
-            updBusy = true;
-            SetUpdStatus(L.T("Проверяю обновления…"));
-            UpdateInfo u = null; string err = null;
-            try { u = await Task.Run(() => Updater.Check()); }
-            catch (Exception ex) { err = ex.Message; }
-            updBusy = false;
-            SetUpdStatus(err != null ? L.T("Не удалось проверить обновления:") + " " + err
-                : u == null ? L.F("Установлена последняя версия ({0}).", Updater.CurrentText)
-                : L.F("Доступна версия {0}.", u.Version));
-            if (err != null) { if (manual) FxMessage.Show(this, L.T("Не удалось проверить обновления.") + "\n\n" + err, L.T("Обновления"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            if (u == null) { if (manual) FxMessage.Show(this, L.F("У вас последняя версия Foxide Helper ({0}).", Updater.CurrentText), L.T("Обновления"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (!manual)
-            {
-                if (u.Version == Settings.SkipVersion) return;
-                ShowUpdateBanner(u);
-                if (!Visible && tray != null)
-                {
-                    trayBalloonUpdate = true;
-                    tray.ShowBalloonTip(10000, L.T("Доступно обновление Foxide Helper"), L.F("Версия {0}. Нажмите, чтобы открыть программу и обновить.", u.Version), WF.ToolTipIcon.Info);
-                }
-                return;
-            }
-            HideUpdateBanner();
-            OfferUpdate(u);
-        }
-
-        // ---- InfoBar «Доступна новая версия» над шапкой ----
-        bool trayBalloonUpdate;
-
-        void ShowUpdateBanner(UpdateInfo u)
-        {
-            HideUpdateBanner();
-            var bar = new WC.Border { CornerRadius = new W.CornerRadius(6), BorderThickness = new W.Thickness(1), Padding = new W.Thickness(14, 8, 10, 8) };
-            bar.SetResourceReference(WC.Border.BackgroundProperty, "B.InfoBg");
-            bar.SetResourceReference(WC.Border.BorderBrushProperty, "B.CardStroke");
-            var text = new TextBlock(L.F("Доступна новая версия Foxide Helper {0} (у вас {1}).", u.Version, Updater.CurrentText), TStyle.Bold) { Single = true };
-            var bUpd = new FlatButton(L.T("Обновить"), BtnKind.Primary);
-            bUpd.Click += (s, e) => { HideUpdateBanner(); OfferUpdate(u); };
-            var bLater = new FlatButton(L.T("Позже"), BtnKind.Secondary);
-            bLater.Click += (s, e) => HideUpdateBanner();
-            var bOff = new FlatButton(L.T("Не проверять обновления"), BtnKind.Ghost);
-            bOff.Click += (s, e) =>
-            {
-                Settings.CheckUpdates = false; Settings.Save();
-                text.Text = L.T("Проверка обновлений отключена. Включить снова: «Настройки» → «Обновления».");
-                bUpd.Visible = bLater.Visible = bOff.Visible = false;
-                var t = new UiTimer { Interval = 6000 };
-                t.Tick += (s2, e2) => { t.Stop(); t.Dispose(); HideUpdateBanner(); };
-                t.Start();
-                if (section == "settings") BuildSettings();
-            };
-            var ic = U.Icon("", 16, "B.Accent");
-            var row = new Row { MinHeight = 34 };
-            row.Add(ic, 22).Add(text, -1).Add(bUpd, 130).Add(bLater, 110).Add(bOff, 220);
-            bar.Child = row;
-            updHost.Child = bar;
-            updHost.Visibility = W.Visibility.Visible;
-        }
-
-        void HideUpdateBanner()
-        {
-            if (updHost.Child == null) return;
-            var b = updHost.Child; updHost.Child = null;
-            updHost.Visibility = W.Visibility.Collapsed;
-            Life.DisposeTree(b);
-        }
-
-        async void OfferUpdate(UpdateInfo u)
-        {
-            string text = L.F("Доступна новая версия Foxide Helper: {0} (у вас {1}).", u.Version, Updater.CurrentText) +
-                (u.Notes.Length > 0 ? "\n\n" + L.T("Что нового:") + "\n" + (u.Notes.Length > 1500 ? u.Notes.Substring(0, 1500) + "…" : u.Notes) : "") +
-                "\n\n" + L.T("Скачать и установить сейчас? Программа перезапустится.") +
-                "\n\n" + L.T("Если отказаться, напоминания об этой версии не будет — её можно установить в «Настройках» → «Обновления».");
-            if (!FxMessage.Confirm(this, L.T("Обновление"), text, L.T("Обновить"), false))
-            {
-                Settings.SkipVersion = u.Version; Settings.Save();
-                return;
-            }
-            if (busy)
-            {
-                FxMessage.Show(this, L.T("Дождитесь завершения текущей операции и повторите обновление в «Настройках» → «Обновления»."), L.T("Обновления"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            if (updBusy) return;
-            updBusy = true;
-            string file = null, err = null;
-            try
-            {
-                file = await Task.Run(() => Updater.Download(u, p => BeginInvoke(new Action(() => SetUpdStatus(L.F("Скачиваю версию {0}… {1}%", u.Version, p)))),
-                    System.Threading.CancellationToken.None));
-            }
-            catch (Exception ex) { err = ex.Message; }
-            updBusy = false;
-            if (err == null)
-            {
-                Settings.SkipVersion = ""; Settings.Save();
-                Telemetry.Count("action.update_install");
-                try { Updater.Install(file); }
-                catch (Exception ex) { err = L.T("Не удалось заменить файл программы:") + " " + ex.Message + "\n\n" + L.T("Скачайте новую версию вручную со страницы релизов на GitHub."); }
-            }
-            if (err != null)
-            {
-                SetUpdStatus(L.T("Обновление не установлено."));
-                FxMessage.Show(this, err, L.T("Обновления"), MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Updater.Cleanup();
-                return;
-            }
-            ExitApp();
         }
 
         void FirstAlertPoll(object sender, EventArgs e)
@@ -492,11 +187,7 @@ namespace FoxideDisk
                 ShowFromTray();
                 if (trayBalloonUpdate) { trayBalloonUpdate = false; return; }
                 var d = disks.FirstOrDefault(x => x.Signature == lastAlertSig);
-                if (d != null)
-                {
-                    if (!DiskSection || !InSection(d, section)) SelectSection("all");
-                    BuildList(); ShowDisk(d); SelectTab(1);
-                }
+                if (d != null) { tab = 1; ShowDisk(d); }
             };
             tray.Visible = TrayWanted;
         }
@@ -516,15 +207,14 @@ namespace FoxideDisk
                 trayMenu.Items.Add(new WF.ToolStripMenuItem(t + h + "   " + d.Model, null, (s, e) =>
                 {
                     ShowFromTray();
-                    if (!DiskSection) SelectSection("all");
-                    BuildList(); ShowDisk(dd);
+                    ShowDisk(dd);
                 }));
             }
             trayMenu.Items.Add(new WF.ToolStripSeparator());
             trayAlertsItem = new WF.ToolStripMenuItem(L.T("Уведомлять о перегреве"), null, (s, e) =>
             {
                 Settings.TempAlerts = !Settings.TempAlerts; Settings.Save();
-                if (section == "settings" && Visible) BuildSettings();
+                Rebuild("background");
             }) { Checked = Settings.TempAlerts };
             trayMenu.Items.Add(trayAlertsItem);
             trayMenu.Items.Add(new WF.ToolStripMenuItem(L.T("Выход"), null, (s, e) => ExitApp()));
@@ -544,6 +234,7 @@ namespace FoxideDisk
 
         void HideToTray()
         {
+            SaveSize();
             Hide();
             tempTimer.Stop();
             if (tray != null) tray.Visible = true;
@@ -569,6 +260,7 @@ namespace FoxideDisk
             if (closed) return;
             closed = true;
             if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
+            StopLights();
             StopHwPoller();
             SystemEvents.UserPreferenceChanged -= OnUserPrefChanged;
             devTimer.Dispose(); tempTimer.Dispose(); alertTimer.Dispose();
@@ -616,7 +308,9 @@ namespace FoxideDisk
 
         void InvalidateCard(DiskInfo d)
         {
-            foreach (Control c in listStack.Controls) { var card = c as DiskCard; if (card != null && card.Disk == d) card.Invalidate(); }
+            foreach (var c in cards) if (c.Disk == d) c.Invalidate();
+            foreach (NavItem b in navDisks.Children) if (b.DataContext == d) MarkDisk(b, d);
+            if (section == "disk" && sel == d) SetSub(DiskLine(d));
         }
 
         void CheckAlert(DiskInfo d, long v)
@@ -644,12 +338,6 @@ namespace FoxideDisk
                 L.F("{0} (диск {1}{2}) нагрелся до {3} °C — порог {4} °C. Проверьте охлаждение.", d.Model, d.Number, d.Letters.Length > 0 ? ", " + d.Letters : "", v, limit),
                 WF.ToolTipIcon.Warning);
             try { System.Media.SystemSounds.Exclamation.Play(); } catch { }
-        }
-
-        protected override void OnPreviewKeyDown(WI.KeyEventArgs e)
-        {
-            base.OnPreviewKeyDown(e);
-            if (e.Key == WI.Key.F5 && !busy) { RefreshDisks(); e.Handled = true; }
         }
 
         IntPtr Hook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -683,6 +371,7 @@ namespace FoxideDisk
                 return;
             }
             if (speedCts != null) speedCts.Cancel();
+            SaveSize();
             base.OnClosing(e);
         }
 
@@ -709,9 +398,8 @@ namespace FoxideDisk
         {
             if (loading || busy) return;
             loading = true;
-            btnRefresh.Enabled = false;
             loadError = null;
-            if (disks.Count == 0 && DiskSection) { BuildList(); ShowDisk(null); }
+            if (ListSection) BuildDiskList();
             try
             {
                 disks = await Task.Run(() => Demo.On ? Demo.Disks() : DiskService.Load());
@@ -722,23 +410,18 @@ namespace FoxideDisk
                 loadError = ex.Message;
                 disks = new List<DiskInfo>();
             }
-            finally
-            {
-                loading = false;
-                btnRefresh.Enabled = !busy;
-            }
+            finally { loading = false; }
 
             string keep = sel != null ? sel.Signature : null;
             int keepNum = sel != null ? sel.Number : -1;
-            sel = null;
+            sel = keep == null ? null : disks.FirstOrDefault(d => IsShown(d) && d.Signature == keep) ?? disks.FirstOrDefault(d => IsShown(d) && d.Number == keepNum);
             UpdateCounts();
-            if (DiskSection)
+            if (section == "disk")
             {
-                var vis = Filtered();
-                sel = vis.FirstOrDefault(d => d.Signature == keep) ?? vis.FirstOrDefault(d => d.Number == keepNum) ?? vis.FirstOrDefault();
-                BuildList();
-                ShowDisk(sel);
+                if (sel != null) ShowDisk(sel);
+                else { SelectSection("all"); if (loadError == null) Toast(L.T("Диск отключён.")); }
             }
+            else if (ListSection) BuildDiskList();
             if (DisksLoaded != null) DisksLoaded(this, EventArgs.Empty);
         }
 
@@ -760,180 +443,159 @@ namespace FoxideDisk
 
         void UpdateCounts()
         {
-            foreach (var id in SectionIds)
-            {
-                int n = disks.Count(d => IsShown(d) && InSection(d, id));
-                nav[id].Badge = n.ToString(CultureInfo.InvariantCulture);
-                nav[id].Invalidate();
-            }
+            int n = disks.Count(d => IsShown(d));
+            nav["all"].Badge = n > 0 ? n.ToString(CultureInfo.InvariantCulture) : null;
+            BuildNavDisks();
         }
 
         // ---------------------------------------------------------------- navigation
         public void SelectSection(string id, bool rebuild = true)
         {
-            if (busy) return;
-            using (Freeze()) SelectSectionCore(id, rebuild);
+            if (Locked()) return;
+            SelectSectionCore(id, rebuild);
+            if (started) { Telemetry.Count("section." + section); if (section == "accessories") Telemetry.Count("tab.acc_" + accTab); }
+            PushHistory();
         }
 
         void SelectSectionCore(string id, bool rebuild)
         {
-            // the battery and the input-device checks are tabs of "Accessories"
-            if (Array.IndexOf(AccIds, id) >= 0) { accTab = id; id = "accessories"; }
-            accRow.Visible = id == "accessories";
-            if (started) Telemetry.Count("section." + id);
+            if (id == "stress") id = "cpu";                 // old name of the section
+            // the battery and the input-device checks are kept together as "accessories" in the statistics
+            if (id == "battery" && !BatteryService.HasBattery) id = "gamepad";
+            bool acc = Array.IndexOf(AccIds, id) >= 0;
+            if (acc) { accTab = id; id = "accessories"; }
+            bool same = section == id && !acc;
             section = id;
-            foreach (var kv in nav) kv.Value.Selected = kv.Key == id;
-            if (id == "stress") id = section = "cpu";       // old name of the section
-            bool settings = id == "settings", ram = id == "ram", sys = Array.IndexOf(SystemSections, id) >= 0;
-            listPanel.SetVisible(!sys);
-            tabsRow.Visible = !sys;
-            if (id == "cpu" || id == "gpu")
+            MarkNav();
+            if (!same) pageScroll.ScrollToVerticalOffset(0);
+            switch (id)
             {
-                hTitle.Text = id == "cpu" ? L.T("Процессор") : L.T("Видеокарта");
-                hSub.Text = id == "cpu" ? (cpuInfoName ?? L.T("Сведения, датчики и стресс-тест процессора"))
-                                        : (gpuInfoName ?? L.T("Сведения, датчики и стресс-тест видеокарты"));
-                UpdateHeaderHeight();
-                BuildStress(id);
-                return;
+                case "home": Header(L.T("Главная"), L.T("Состояние компьютера и программы")); BuildHome(); return;
+                case "cpu": Header(L.T("Процессор"), cpuInfoName ?? L.T("Сведения, датчики и стресс-тест процессора")); BuildStress(id); return;
+                case "gpu": Header(L.T("Видеокарта"), gpuInfoName ?? L.T("Сведения, датчики и стресс-тест видеокарты")); BuildStress(id); return;
+                case "ram": Header(L.T("Оперативная память"), ramInfo != null && ramInfo.Modules.Count > 0 ? ramInfo.Summary : L.T("Сведения о модулях, загрузка и проверка на ошибки")); BuildRam(); return;
+                case "cooling": Header(L.T("Охлаждение"), L.T("Вентиляторы и температуры")); BuildCooling(); return;
+                case "accessories": BuildAccessories(); return;
+                case "settings": Header(L.T("Настройки"), L.T("Изменения применяются сразу")); BuildSettings(); return;
+                case "background": Header(L.T("Фон и уведомления"), L.T("Автозапуск, значок у часов и предупреждения о перегреве")); BuildBackground(); return;
+                case "updates": Header(L.T("Обновления"), L.F("Установлена версия {0}", Updater.CurrentText)); BuildUpdates(); return;
+                case "about": Header(L.T("О программе"), "Foxide Helper " + Updater.CurrentText); BuildAbout(); return;
             }
-            if (id == "home")
-            {
-                hTitle.Text = L.T("Главная");
-                hSub.Text = L.T("Состояние компьютера и программы");
-                UpdateHeaderHeight();
-                BuildHome();
-                return;
-            }
-            if (id == "accessories")
-            {
-                hTitle.Text = L.T("Аксессуары");
-                BuildAccessories();
-                return;
-            }
-            if (id == "cooling")
-            {
-                hTitle.Text = L.T("Охлаждение");
-                hSub.Text = L.T("Вентиляторы и температуры");
-                UpdateHeaderHeight();
-                BuildCooling();
-                return;
-            }
-            if (ram)
-            {
-                hTitle.Text = L.T("Оперативная память");
-                hSub.Text = ramInfo != null && ramInfo.Modules.Count > 0 ? ramInfo.Summary : L.T("Сведения о модулях, загрузка и проверка на ошибки");
-                UpdateHeaderHeight();
-                BuildRam();
-                return;
-            }
-            if (settings)
-            {
-                hTitle.Text = L.T("Настройки");
-                hSub.Text = L.T("Оформление, тест скорости и параметры форматирования");
-                UpdateHeaderHeight();
-                BuildSettings();
-                return;
-            }
-            int i = Array.IndexOf(SectionIds, id);
-            listTitle.Text = SectionNames[Math.Max(0, i)];
-            if (!rebuild) return;
-            var vis = Filtered();
-            if (sel == null || !vis.Contains(sel)) sel = vis.FirstOrDefault();
-            BuildList();
-            ShowDisk(sel);
+            if (Array.IndexOf(SectionIds, id) < 0) section = "all";
+            if (rebuild) BuildDiskList();
         }
 
+        /// <summary>Builds the open page again if it is this one (a setting changed elsewhere).</summary>
+        void Rebuild(string id) { if (section == id && !busy) SelectSectionCore(id, true); }
+
+        bool ListSection { get { return Array.IndexOf(SectionIds, section) >= 0; } }
+        readonly List<DiskCard> cards = new List<DiskCard>();
+
+        /// <summary>"All disks": filter by type and a card per disk.</summary>
+        void BuildDiskList()
+        {
+            var shown = disks.Where(x => IsShown(x)).ToList();
+            WC.Grid under = null;
+            if (shown.Count > 0)
+            {
+                var ids = SectionIds.Where(id => id == "all" || id == section || shown.Any(d => InSection(d, id))).ToList();
+                var seg = new Seg(ids.IndexOf(section), ids.Select(id => SectionNames[Array.IndexOf(SectionIds, id)] + "  " + shown.Count(d => InSection(d, id))).ToArray());
+                seg.Changed += (s, e) => SelectSection(ids[seg.SelectedIndex]);
+                under = new WC.Grid();
+                under.Children.Add(seg);
+                var again = U.IconBtn("refresh", L.T("Обновить список (F5)"), RefreshDisks, 17, "B.Text2");
+                again.HorizontalAlignment = W.HorizontalAlignment.Right; under.Children.Add(again);
+            }
+            Header(L.T("Все диски"), loading ? L.T("Загрузка…") : shown.Count == 0 ? "" : DiskSummary(shown), under);
+            BeginPage();
+            cards.Clear();
+            var vis = Filtered();
+            if (loading && shown.Count == 0)
+            {
+                page.Controls.Add(U.M(new ProgressLine { Busy = true }, 0, 10, 0, 0));
+                page.Controls.Add(U.Empty("hdd", L.T("Ищу диски…"), L.T("Читаю сведения Windows и SMART. Обычно это занимает несколько секунд."), null, 24));
+            }
+            else if (loadError != null)
+                page.Controls.Add(U.Empty("warn", L.T("Не удалось получить список дисков"), loadError, U.Btn(L.T("Повторить"), "Accent", RefreshDisks)));
+            else if (vis.Count == 0)
+                page.Controls.Add(shown.Count == 0
+                    ? U.Empty("hdd", L.T("Дисков не видно"), L.T("Windows не сообщает ни об одном диске. Проверьте подключение и обновите список."), U.Btn(L.T("Обновить список"), "Accent", RefreshDisks))
+                    : U.Empty("hdd", L.T("В этом разделе нет дисков"), L.T("Выберите другой тип или подключите устройство — список обновится сам."), U.Btn(L.T("Показать все"), "Accent", () => SelectSection("all"))));
+            else
+            {
+                var grid = new TileGrid { MinTile = 340, TileH = 124, Gap = 12 };
+                foreach (var d in vis)
+                {
+                    var dd = d;
+                    var card = new DiskCard(d);
+                    card.Click += (s, e) => ShowDisk(dd);
+                    if (card.CanEject) card.EjectClicked += (s, e) => EjectDisk(dd);
+                    U.Menu(card, m => FillDiskMenu(m, dd));
+                    cards.Add(card);
+                    grid.Controls.Add(card);
+                }
+                page.Controls.Add(grid);
+            }
+            EndPage();
+        }
+
+        static string DiskSummary(List<DiskInfo> l)
+        {
+            int bad = l.Count(x => x.Health == HealthState.Bad), warn = l.Count(x => x.Health == HealthState.Warning);
+            return bad > 0 ? L.F("неисправны: {0}", bad) : warn > 0 ? L.F("требуют внимания: {0}", warn) : L.T("все исправны");
+        }
+
+        Seg tabSeg;
         public void SelectTab(int i)
         {
-            if (busy) return;
-            if (started && tab != i) Telemetry.Count("tab." + TabIds[Math.Max(0, Math.Min(TabIds.Length - 1, i))]);
+            if (section != "disk" || tab == i) return;
+            if (Locked()) { if (tabSeg != null) tabSeg.SelectedIndex = tab; return; }
+            i = Math.Max(0, Math.Min(TabIds.Length - 1, i));
+            if (started) Telemetry.Count("tab." + TabIds[i]);
             tab = i;
-            using (Freeze())
-            {
-                for (int k = 0; k < tabs.Count; k++) tabs[k].Selected = k == i;
-                BuildPage();
-            }
-        }
-
-        void BuildList()
-        {
-            listStack.SuspendLayout();
-            listStack.ClearAll();
-            var vis = Filtered();
-            if (loading && disks.Count == 0)
-                listStack.Controls.Add(new TextBlock(L.T("Загрузка…"), TStyle.Muted));
-            else if (vis.Count == 0)
-                listStack.Controls.Add(new TextBlock(loadError != null ? L.T("Не удалось получить список дисков:") + "\n" + loadError : L.T("В этом разделе нет дисков."), TStyle.Muted));
-            foreach (var d in vis)
-            {
-                var card = new DiskCard(d) { Selected = d == sel };
-                var dd = d;
-                card.Click += (s, e) => { if (!busy) ShowDisk(dd); };
-                if (card.CanEject)
-                {
-                    card.EjectClicked += (s, e) => EjectDisk(card);
-                    tip.SetToolTip(card, L.T("Нажмите на иконку, чтобы безопасно извлечь диск"));
-                }
-                listStack.Controls.Add(card);
-            }
-            Theme.Apply(listStack);
-            listStack.ResumeLayout(true);
+            if (tabSeg != null) tabSeg.SelectedIndex = i;
+            pageScroll.ScrollToVerticalOffset(0);
+            BuildPage();
+            PushHistory();
         }
 
         public void ShowDisk(DiskInfo d)
         {
-            sel = d;
-            foreach (Control c in listStack.Controls)
-            {
-                var card = c as DiskCard;
-                if (card != null) card.Selected = card.Disk == d;
-            }
-            if (d == null)
-            {
-                hTitle.Text = loading ? L.T("Загрузка…") : L.T("Диск не выбран");
-                hSub.Text = loading ? "" : L.T("Выберите диск в списке слева");
-                tabsRow.Visible = false;
-            }
-            else
-            {
-                hTitle.Text = d.Model.Length > 0 ? d.Model : L.F("Диск {0}", d.Number);
-                hSub.Text = L.F("Диск {0}", d.Number) + "  ·  " + DiskService.FormatSize(d.Size) + "  ·  " + d.KindName +
-                            (d.HealthPercent.HasValue ? "  ·  " + L.F("здоровье {0} %", d.HealthPercent) : "") +
-                            (d.TempC.HasValue ? "  ·  " + d.TempC + " °C" : "") +
-                            (d.Rpm > 1 ? "  ·  " + d.RpmText : "") + "  ·  " + d.BusName +
-                            "  ·  " + d.StyleName + (d.Letters.Length > 0 ? "  ·  " + d.Letters : "");
-                tabsRow.Visible = true;
-            }
-            for (int k = 0; k < tabs.Count; k++) tabs[k].Selected = k == tab;
-            UpdateHeaderHeight();
+            if (d == null || Locked()) return;
+            bool same = section == "disk" && sel != null && sel.Signature == d.Signature;
+            if (started && section != "disk") Telemetry.Count("section.disk");
+            sel = d; section = "disk";
+            var under = new WC.Grid();
+            tabSeg = new Seg(tab, TabNames);
+            tabSeg.Changed += (s, e) => SelectTab(tabSeg.SelectedIndex);
+            under.Children.Add(tabSeg);
+            var more = U.IconBtn("more", L.T("Действия с диском"), null, 18, "B.Text2");
+            more.HorizontalAlignment = W.HorizontalAlignment.Right;
+            more.Click += (s, e) => U.Drop(more, m => FillDiskMenu(m, d));
+            under.Children.Add(more);
+            Header(DiskName(d), DiskLine(d), under);
+            MarkNav();
+            if (!same) pageScroll.ScrollToVerticalOffset(0);
             BuildPage();
-            if (d != null) BeginInvoke(new Action(PollTemp));
+            PushHistory();
+            BeginInvoke(new Action(PollTemp));
         }
 
-        void BeginPage()
+        static string DiskLine(DiskInfo d)
         {
-            page.SuspendLayout();
-            page.ClearAll();
+            return DiskService.FormatSize(d.Size) + "  ·  " + d.KindName +
+                (d.HealthPercent.HasValue ? "  ·  " + L.F("здоровье {0} %", d.HealthPercent) : "") +
+                (d.TempC.HasValue ? "  ·  " + d.TempC + " °C" : "") + (d.Rpm > 1 ? "  ·  " + d.RpmText : "") + "  ·  " + d.BusName +
+                (d.Letters.Length > 0 ? "  ·  " + d.Letters : "") + "  ·  " + L.F("Диск {0}", d.Number);
         }
 
-        void EndPage()
-        {
-            Theme.Apply(page);
-            page.ResumeLayout(true);
-            page.PerformLayout();
-        }
+        void BeginPage() { page.ClearAll(); }
+        void EndPage() { page.PerformLayout(); }
 
         void BuildPage()
         {
             BeginPage();
-            if (sel == null)
-            {
-                if (!loading)
-                    page.Controls.Add(new Banner(BannerKind.Info, L.T("Нет выбранного диска"),
-                        loadError != null ? L.T("Ошибка чтения дисков:") + " " + loadError : L.T("Выберите диск в списке слева или нажмите «Обновить» (F5).")));
-                EndPage();
-                return;
-            }
+            if (sel == null) { EndPage(); return; }
             switch (tab)
             {
                 case 1: BuildHealth(sel); break;
@@ -944,39 +606,89 @@ namespace FoxideDisk
             EndPage();
         }
 
-        static Stack Card(string title, string subtitle = null)
+        /// <summary>Card with free content (tiles, charts, tables): the title above, the explanation below.</summary>
+        static Stack Card(string title, string foot = null) { return new Stack { Card = true, Pad = 14, Gap = 12, Title = title, Foot = foot }; }
+
+        /// <summary>Group of rows: label on the left, control on the right, hairlines between.</summary>
+        static Stack Group(string title, string foot = null) { return new Stack { Card = true, Lines = true, Title = title, Foot = foot }; }
+
+        /// <summary>Card whose body can be folded; the state is remembered per key. The summary stays visible.</summary>
+        Stack FoldCard(string key, string title, string summary = null)
         {
-            var s = new Stack { Card = true, Pad = 18, Gap = 10 };
-            if (title != null) s.Controls.Add(new TextBlock(title, TStyle.Section) { Single = true });
-            if (subtitle != null) s.Controls.Add(new TextBlock(subtitle, TStyle.Muted));
+            var s = Card(title);
+            var sum = summary != null ? new TextBlock(summary, TStyle.Muted) : null;
+            if (sum != null) s.Controls.Add(sum);
+            Fold(s, () => Settings.CollapsedCards.Contains(key), v => { if (v) Settings.CollapsedCards.Add(key); else Settings.CollapsedCards.Remove(key); Settings.Save(); }, c => c != sum);
             return s;
         }
 
-        /// <summary>Card whose body can be folded; the state is remembered per key. Subtitle stays visible as a summary.</summary>
-        Stack FoldCard(string key, string title, string subtitle = null)
+        /// <summary>Makes the title of a card fold its body: click on the title or on the chevron.</summary>
+        static void Fold(Stack s, Func<bool> folded, Action<bool> set, Func<Control, bool> body)
         {
-            var s = new Stack { Card = true, Pad = 18, Gap = 10 };
-            var h = new CardHeader(title) { Collapsed = Settings.CollapsedCards.Contains(key) };
-            s.Controls.Add(h);
-            if (subtitle != null) s.Controls.Add(new TextBlock(subtitle, TStyle.Muted) { Tag = "keep" });
-            Func<Control, bool> body = c => c != h && !"keep".Equals(c.Tag);
-            s.ControlAdded += (o, e) => { if (h.Collapsed && body(e.Control)) e.Control.SetVisible(false); };
-            h.Click += (o, e) =>
+            var b = U.IconBtn("chevron", "", null, 14, "B.Text2");
+            b.Height = 24; b.MinHeight = 24;
+            Action mark = () =>
             {
-                h.Collapsed = !h.Collapsed;
-                if (h.Collapsed) Settings.CollapsedCards.Add(key); else Settings.CollapsedCards.Remove(key);
-                Settings.Save();
-                foreach (Control c in s.Controls) if (body(c)) c.SetVisible(!h.Collapsed);
-                page.PerformLayout();
-                page.Invalidate(true);
+                bool f = folded();
+                b.Content = U.Icon(f ? "fwd" : "chevron", 14, "B.Text2");
+                b.ToolTip = f ? L.T("Развернуть") : L.T("Свернуть");
+                System.Windows.Automation.AutomationProperties.SetName(b, (string)b.ToolTip + ": " + s.Title);
             };
-            return s;
+            Action flip = () => { set(!folded()); mark(); foreach (Control c in s.Controls) if (body(c)) c.SetVisible(!folded()); };
+            s.HeadRight = b;
+            b.Click += (o, e) => { flip(); e.Handled = true; };
+            s.HeadClick(flip);
+            s.ControlAdded += (o, e) => { if (folded() && body(e.Control)) e.Control.SetVisible(false); };
+            mark();
+        }
+
+        /// <summary>Start and Stop in one place: only the button that can be used now is visible.</summary>
+        static Control StartStop(FlatButton start, FlatButton stop)
+        {
+            var box = new WC.StackPanel { Orientation = WC.Orientation.Horizontal };
+            box.Children.Add(start); box.Children.Add(stop);
+            Action mark = () => { bool run = stop.IsEnabled; stop.SetVisible(run); start.SetVisible(!run); };
+            stop.IsEnabledChanged += (s, e) => mark();
+            mark();
+            return box;
         }
 
         static Row FormRow(string label, Control ctl, int labelDp = 190)
         {
-            if (ctl is ThemedCombo || ctl is Ui.TextBox) { ctl.MaxWidth = 440; ctl.HorizontalAlignment = System.Windows.HorizontalAlignment.Left; }
-            return new Row { MinHeight = 36 }.Add(new TextBlock(label, TStyle.Body) { Single = true }, labelDp).Add(ctl, -1);
+            if (ctl is ThemedCombo || ctl is Ui.TextBox) { ctl.MaxWidth = 440; ctl.HorizontalAlignment = W.HorizontalAlignment.Left; }
+            return new Row { MinHeight = 32 }.Add(new TextBlock(label, TStyle.Body), labelDp).Add(ctl, -1);
+        }
+
+        /// <summary>Row of a group: the label (and a note) on the left, the control at the right edge.</summary>
+        static Row SettingRow(string label, Control ctl, string note = null, int width = 280)
+        {
+            Control l = new TextBlock(label, TStyle.Body) { VerticalAlignment = W.VerticalAlignment.Center };
+            if (note != null)
+            {
+                var sp = new WC.StackPanel { VerticalAlignment = W.VerticalAlignment.Center };
+                sp.Children.Add(l); sp.Children.Add(new TextBlock(note, TStyle.Small) { Margin = new W.Thickness(0, 1, 0, 0) });
+                l = sp;
+            }
+            if (ctl is ThemedCombo) System.Windows.Automation.AutomationProperties.SetName(ctl, label);
+            ctl.HorizontalAlignment = ctl is ThemedCombo ? W.HorizontalAlignment.Stretch : W.HorizontalAlignment.Right;
+            return new Row { MinHeight = 32, Gap = 14 }.Add(l, -1).Add(ctl, width);
+        }
+
+        /// <summary>Row that is a button: opens a page, a folder or a link.</summary>
+        static WC.Button LinkRow(string label, string note, string icon, string color, Action click, string tail = "fwd")
+        {
+            var g = new WC.DockPanel { Margin = new W.Thickness(14, 0, 14, 0), MinHeight = 46 };
+            if (icon != null) { var t = U.Tile(icon, color, 26); t.Margin = new W.Thickness(0, 0, 12, 0); WC.DockPanel.SetDock(t, WC.Dock.Left); g.Children.Add(t); }
+            var ch = U.Icon(tail, 13, "B.Text2"); WC.DockPanel.SetDock(ch, WC.Dock.Right); g.Children.Add(ch);
+            var sp = new WC.StackPanel { VerticalAlignment = W.VerticalAlignment.Center, Margin = new W.Thickness(0, 7, 12, 7) };
+            sp.Children.Add(U.Text(label, 14));
+            if (note != null) sp.Children.Add(U.M(U.Text(note, 12, "B.Text2"), 0, 1, 0, 0));
+            g.Children.Add(sp);
+            var b = new WC.Button { Style = Fluent.St("Row"), Content = g };
+            b.SetValue(Stack.FlushProperty, true);
+            System.Windows.Automation.AutomationProperties.SetName(b, label);
+            b.Click += (s, e) => click();
+            return b;
         }
 
         static string N(long v) { return v.ToString("N0", CultureInfo.CurrentCulture); }
@@ -1192,7 +904,7 @@ namespace FoxideDisk
                 .Add(new TextBlock(L.T("Размер файла"), TStyle.Body) { Single = true }, 140).Add(cSize, -1)
                 .Add(new Panel(), 8)
                 .Add(new TextBlock(L.T("Тесты 4K"), TStyle.Body) { Single = true }, 80).Add(cSecs, -1));
-            card.Controls.Add(new Row { MinHeight = 38 }.Add(start, 180).Add(stop, 130).Add(new Panel(), -1));
+            card.HeadRight = StartStop(start, stop);
 
             var prog = new ProgressLine();
             var status = new TextBlock(prev != null ? L.F("Последний тест: {0}, {1} МБ, {2}", prev.Volume, prev.SizeMB, prev.When.ToString("HH:mm:ss")) : L.T("Готов к тесту"), TStyle.Muted) { Single = true };
@@ -1624,7 +1336,7 @@ namespace FoxideDisk
                             if (d.TempC != v)
                             {
                                 d.TempC = v;
-                                foreach (Control c in listStack.Controls) { var card = c as DiskCard; if (card != null && card.Disk == d) card.Invalidate(); }
+                                InvalidateCard(d);
                             }
                         }
                         else tempFails[d.Signature] = fails + 1;
@@ -1734,14 +1446,9 @@ namespace FoxideDisk
                     if (t.IsFaulted) return;
                     cpuSensors = t.Result.Key; gpuSensors = t.Result.Value;
                     cpuInfoName = cpuSensors.Info.Name + "  ·  " + L.F("ядер {0}, потоков {1}", cpuSensors.Info.Cores, cpuSensors.Info.Threads);
-                    if ((section == "cpu" || section == "gpu") && !busy) SelectSection(section);
+                    Rebuild(section == "gpu" ? "gpu" : "cpu");
                 })));
             }
-
-            // the load warning is shown in the confirmation before the test starts (StressWarning), not on the page
-            if (false) page.Controls.Add(new Banner(BannerKind.Warning, L.T("Максимальная нагрузка"), kind == "cpu"
-                ? L.F("Стресс-тест сильно нагревает процессор и разряжает батарею ноутбука. Следите за температурой: тест остановится сам при {0} °C. Ошибки вычислений означают нестабильность: перегрев, слишком сильный разгон или нехватку питания.", CpuTempLimit)
-                : L.F("Стресс-тест сильно нагревает видеокарту и разряжает батарею ноутбука. Следите за температурой: тест остановится сам при {0} °C. Артефакты и сбросы драйвера означают нестабильность видеокарты или блока питания.", GpuTempLimit)));
 
             if (cpuSensors == null)
             {
@@ -1789,7 +1496,7 @@ namespace FoxideDisk
             var stop = new FlatButton(L.T("Остановить"), BtnKind.Secondary) { Enabled = false };
             card.Controls.Add(new Row { MinHeight = 36 }.Add(new TextBlock(L.T("Длительность"), TStyle.Body) { Single = true }, 110).Add(cDur, -1)
                 .Add(new Panel(), 6).Add(new TextBlock(L.T("Потоки"), TStyle.Body) { Single = true }, 64).Add(cThr, -1));
-            card.Controls.Add(new Row { MinHeight = 38 }.Add(start, 160).Add(stop, 130).Add(new Panel(), -1));
+            card.HeadRight = StartStop(start, stop);
             var prog = new ProgressLine();
             var status = new TextBlock(L.T("Готов к тесту"), TStyle.Muted) { Single = true };
             card.Controls.Add(prog);
@@ -1911,7 +1618,7 @@ namespace FoxideDisk
             var start = new FlatButton(L.T("Запустить"), BtnKind.Primary, "");
             var stop = new FlatButton(L.T("Остановить"), BtnKind.Secondary) { Enabled = false };
             card.Controls.Add(new Row { MinHeight = 36 }.Add(new TextBlock(L.T("Длительность"), TStyle.Body) { Single = true }, 110).Add(cDur, -1));
-            card.Controls.Add(new Row { MinHeight = 38 }.Add(start, 160).Add(stop, 130).Add(new Panel(), -1));
+            card.HeadRight = StartStop(start, stop);
             var prog = new ProgressLine();
             var status = new TextBlock(L.T("Готов к тесту"), TStyle.Muted) { Single = true };
             card.Controls.Add(prog);
@@ -2066,7 +1773,7 @@ namespace FoxideDisk
             var mods = FoldCard("ram.modules", L.T("Модули памяти"), info == null ? L.T("Загрузка…") : info.Modules.Count == 0 ? L.T("Windows не сообщила сведения о модулях.") : info.Summary);
             if (info != null && info.Modules.Count > 0)
             {
-                var table = new SimpleTable(new[] { L.T("Слот"), L.T("Объём"), L.T("Тип"), L.T("Частота"), L.T("Производитель"), L.T("Модель") }, new[] { -3, 70, 124, -2, -2, -4 });
+                var table = new SimpleTable(new[] { L.T("Слот"), L.T("Объём"), L.T("Тип"), L.T("Частота"), L.T("Производитель"), L.T("Модель") }, new[] { -12, 64, 98, 80, -9, -10 });
                 foreach (var m in info.Modules)
                     table.Rows.Add(new[]
                     {
@@ -2139,7 +1846,7 @@ namespace FoxideDisk
                 .Add(new Panel(), 6).Add(new TextBlock(L.T("Проходы"), TStyle.Body) { Single = true }, 76).Add(cPass, 140));
             var start = new FlatButton(L.T("Начать проверку"), BtnKind.Primary, "");
             var stop = new FlatButton(L.T("Остановить"), BtnKind.Secondary) { Enabled = false };
-            card.Controls.Add(new Row { MinHeight = 38 }.Add(start, 190).Add(stop, 130).Add(new Panel(), -1));
+            card.HeadRight = StartStop(start, stop);
             var prog = new ProgressLine();
             var status = new TextBlock(ramLast == null ? L.T("Готов к проверке") : RamSummary(ramLast), TStyle.Muted) { Single = true };
             card.Controls.Add(prog);
@@ -2284,31 +1991,26 @@ namespace FoxideDisk
             RefreshDisks();
         }
 
-        async void EjectDisk(DiskCard card)
+        async void EjectDisk(DiskInfo d)
         {
-            if (busy || loading) return;
-            var d = card.Disk;
+            if (loading || Locked()) return;
+            var card = cards.FirstOrDefault(c => c.Disk == d);
             SetBusy(true);
-            card.Ejecting = true;
-            card.Invalidate();
+            if (card != null) { card.Ejecting = true; card.Invalidate(); }
+            Toast(L.F("Извлекаю «{0}»…", DiskName(d)));
             string err;
             Telemetry.Count("action.eject");
-            try { err = await Task.Run(() => Ejector.Eject(d.Number)); }
+            try { err = await Task.Run(() => Demo.On ? null : Ejector.Eject(d.Number)); }
             catch (Exception ex) { err = ex.Message; }
-            card.Ejecting = false;
+            if (card != null) { card.Ejecting = false; card.Invalidate(); }
             SetBusy(false);
             if (err == null)
             {
                 if (sel == d) sel = null;
-                FxMessage.Show(this, L.F("«{0}» можно отключить от компьютера.", d.Model), L.T("Безопасное извлечение"),
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (section == "disk") SelectSection("all");
+                Toast(L.F("«{0}» можно отключить от компьютера.", d.Model));
             }
-            else
-            {
-                if (!card.IsDisposed) card.Invalidate();
-                FxMessage.Show(this, L.F("Не удалось извлечь «{0}».", d.Model) + "\n\n" + err, L.T("Безопасное извлечение"),
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
+            else FxMessage.Show(this, L.F("Не удалось извлечь «{0}».", d.Model) + "\n\n" + err, L.T("Безопасное извлечение"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             RefreshDisks();
         }
 
@@ -2333,215 +2035,8 @@ namespace FoxideDisk
             ExitApp();
         }
 
-        void SetBusy(bool b)
-        {
-            busy = b;
-            foreach (var n in nav.Values) n.Enabled = !b;
-            foreach (var t in tabs) t.Enabled = !b;
-            foreach (Control c in listStack.Controls) c.IsEnabled = !b;
-            btnRefresh.Enabled = !b && !loading;
-        }
-
-        // ---------------------------------------------------------------- Settings
-        void BuildSettings()
-        {
-            BeginPage();
-
-            var look = Card(L.T("Оформление"));
-            var cTheme = new ThemedCombo(L.T("Как в системе"), L.T("Светлая"), L.T("Тёмная"));
-            cTheme.SelectedIndex = Settings.ThemeMode;
-            cTheme.SelectedIndexChanged += (s, e) =>
-            {
-                Settings.ThemeMode = cTheme.SelectedIndex; Settings.Save();
-                SetTheme(Settings.ThemeMode);
-            };
-            look.Controls.Add(FormRow(L.T("Тема"), cTheme));
-            var cLang = new ThemedCombo(L.Names);
-            cLang.SelectedIndex = Math.Max(0, Array.IndexOf(L.Codes, Settings.Language));
-            cLang.SelectedIndexChanged += (s, e) =>
-            {
-                string want = L.Codes[Math.Max(0, cLang.SelectedIndex)];
-                if (want == Settings.Language) return;
-                Settings.Language = want; Settings.Save();
-                // asked in the language being switched to
-                string[] q = want == "ru" ? new[] { "Язык", "Язык интерфейса изменится после перезапуска программы. Перезапустить сейчас?", "Перезапустить" }
-                           : want == "sr-Latn" ? new[] { "Jezik", "Jezik interfejsa će se promeniti nakon ponovnog pokretanja programa. Pokrenuti ponovo sada?", "Pokreni ponovo" }
-                           : new[] { "Language", "The interface language will change after the program restarts. Restart now?", "Restart" };
-                if (FxMessage.Confirm(this, q[0], q[1], q[2], false))
-                    RestartApp();
-            };
-            look.Controls.Add(FormRow(L.T("Язык / Language"), cLang));
-            page.Controls.Add(look);
-
-            var speed = Card(L.T("Тест скорости"));
-            var cSize = SizeCombo();
-            var cSecs = SecsCombo();
-            speed.Controls.Add(FormRow(L.T("Размер тестового файла"), cSize, 230));
-            speed.Controls.Add(FormRow(L.T("Длительность тестов 4K"), cSecs, 230));
-            page.Controls.Add(speed);
-
-            var fmt = Card(L.T("Форматирование по умолчанию"), L.T("Эти значения подставляются на вкладке «Очистка» для новых разделов."));
-            string[] fsIds = { "NTFS", "exFAT", "FAT32" };
-            var cFs = new ThemedCombo(L.T("NTFS — диски для Windows"), L.T("exFAT — флешки, Mac, PS4 / PS5, Xbox One"), L.T("FAT32 — старые ПК, PS3, Xbox 360, Wii, ТВ, магнитолы"));
-            cFs.SelectedIndex = Math.Max(0, Array.IndexOf(fsIds, Settings.DefaultFs));
-            cFs.SelectedIndexChanged += (s, e) => { Settings.DefaultFs = fsIds[cFs.SelectedIndex]; Settings.Save(); };
-            var cSt = new ThemedCombo("GPT", "MBR");
-            cSt.SelectedIndex = Settings.DefaultStyle == "MBR" ? 1 : 0;
-            cSt.SelectedIndexChanged += (s, e) => { Settings.DefaultStyle = (string)cSt.SelectedItem; Settings.Save(); };
-            var tq = new Toggle(L.T("Быстрое форматирование"), Settings.QuickFormat);
-            tq.CheckedChanged += (s, e) => { Settings.QuickFormat = tq.Checked; Settings.Save(); };
-            fmt.Controls.Add(FormRow(L.T("Файловая система"), cFs, 230));
-            fmt.Controls.Add(FormRow(L.T("Стиль разделов"), cSt, 230));
-            fmt.Controls.Add(tq);
-            page.Controls.Add(fmt);
-
-            var lst = Card(L.T("Список дисков"));
-            var tv = new Toggle(L.T("Показывать виртуальные диски (VHD, Storage Spaces)"), Settings.ShowVirtual);
-            tv.CheckedChanged += (s, e) => { Settings.ShowVirtual = tv.Checked; Settings.Save(); UpdateCounts(); };
-            var ta = new Toggle(L.T("Обновлять список при подключении и отключении устройств"), Settings.AutoRefresh);
-            ta.CheckedChanged += (s, e) => { Settings.AutoRefresh = ta.Checked; Settings.Save(); };
-            lst.Controls.Add(tv);
-            lst.Controls.Add(ta);
-            page.Controls.Add(lst);
-
-            // ---- live temperature
-            var tcard = Card(L.T("Температура в реальном времени"));
-            var tl = new Toggle(L.T("Показывать график и обновлять температуру выбранного диска"), Settings.LiveTemp);
-            tl.CheckedChanged += (s, e) =>
-            {
-                Settings.LiveTemp = tl.Checked; Settings.Save();
-                if (tl.Checked) tempTimer.Start(); else tempTimer.Stop();
-            };
-            tcard.Controls.Add(tl);
-            tcard.Controls.Add(new TextBlock(L.T("Если выключить, график на вкладке «Здоровье» скрывается и диск не опрашивается, пока вы смотрите его карточку."), TStyle.Small));
-            page.Controls.Add(tcard);
-
-            // ---- background mode & alerts
-            var bg = Card(L.T("Фоновый режим и уведомления о перегреве"));
-            var tAuto = new Toggle(L.T("Запускать вместе с Windows (в фоне, значок в трее)"), false) { Enabled = false };
-            var autoState = new TextBlock(L.T("Проверяю…"), TStyle.Small);
-            var tTray = new Toggle(L.T("При закрытии окна сворачивать в трей, а не выходить"), Settings.MinimizeToTray);
-            var tAlerts = new Toggle(L.T("Уведомлять о перегреве дисков"), Settings.TempAlerts);
-            int[] ssdT = { 50, 55, 60, 65, 70, 75, 80, 85 }, hddT = { 40, 45, 50, 55, 60, 65 }, every = { 10, 30, 60, 300 };
-            var cSsd = new ThemedCombo(ssdT.Select(v => L.F("от {0} °C", v)).ToArray());
-            cSsd.SelectedIndex = Math.Max(0, Array.IndexOf(ssdT, Settings.AlertSsd));
-            var cHdd = new ThemedCombo(hddT.Select(v => L.F("от {0} °C", v)).ToArray());
-            cHdd.SelectedIndex = Math.Max(0, Array.IndexOf(hddT, Settings.AlertHdd));
-            var cEvery = new ThemedCombo(L.T("каждые 10 с"), L.T("каждые 30 с"), L.T("каждую минуту"), L.T("каждые 5 минут"));
-            cEvery.SelectedIndex = Math.Max(0, Array.IndexOf(every, Settings.AlertIntervalSec));
-            var tHdd = new Toggle(L.T("Проверять и HDD (запросы могут не давать им засыпать)"), Settings.AlertPollHdd);
-            var test = new FlatButton(L.T("Показать пример уведомления"), BtnKind.Secondary, "");
-
-            Action syncAlerts = () => { cSsd.Enabled = cHdd.Enabled = cEvery.Enabled = tHdd.Enabled = test.Enabled = Settings.TempAlerts; };
-            tTray.CheckedChanged += (s, e) => { Settings.MinimizeToTray = tTray.Checked; Settings.Save(); InitTray(); };
-            var tSens = new Toggle(L.T("Показывать температуры процессора, видеокарты и памяти в меню значка"), Settings.TraySensors);
-            tSens.CheckedChanged += (s, e) => { Settings.TraySensors = tSens.Checked; Settings.Save(); };
-            var tBat = new Toggle(L.T("Показывать заряд и здоровье аккумулятора в меню значка"), Settings.TrayBattery);
-            tBat.CheckedChanged += (s, e) => { Settings.TrayBattery = tBat.Checked; Settings.Save(); };
-            tAlerts.CheckedChanged += (s, e) => { Settings.TempAlerts = tAlerts.Checked; Settings.Save(); InitTray(); syncAlerts(); if (tAlerts.Checked) PollAlerts(); };
-            cSsd.SelectedIndexChanged += (s, e) => { Settings.AlertSsd = ssdT[cSsd.SelectedIndex]; Settings.Save(); alertSent.Clear(); };
-            cHdd.SelectedIndexChanged += (s, e) => { Settings.AlertHdd = hddT[cHdd.SelectedIndex]; Settings.Save(); alertSent.Clear(); };
-            cEvery.SelectedIndexChanged += (s, e) => { Settings.AlertIntervalSec = every[cEvery.SelectedIndex]; Settings.Save(); alertTimer.Interval = Settings.AlertIntervalSec * 1000; };
-            tHdd.CheckedChanged += (s, e) => { Settings.AlertPollHdd = tHdd.Checked; Settings.Save(); };
-            test.Click += (s, e) =>
-            {
-                var d = sel ?? disks.FirstOrDefault();
-                if (d == null) return;
-                Notify(d, d.TempC ?? (d.IsRotating ? Settings.AlertHdd : Settings.AlertSsd), d.IsRotating ? Settings.AlertHdd : Settings.AlertSsd);
-            };
-            bool applying = false;
-            tAuto.CheckedChanged += async (s, e) =>
-            {
-                if (applying) return;
-                bool want = tAuto.Checked;
-                tAuto.Enabled = false;
-                autoState.Text = want ? L.T("Создаю задачу в Планировщике…") : L.T("Удаляю задачу…");
-                string err = await Task.Run(() => want ? Autostart.Enable() : Autostart.Disable());
-                if (err != null)
-                {
-                    applying = true; tAuto.Checked = !want; applying = false;
-                    FxMessage.Show(this, err, L.T("Автозапуск"), MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-                else if (want && !Settings.MinimizeToTray) tTray.Checked = true;   // background start needs the tray
-                autoState.Text = tAuto.Checked
-                    ? L.F("Включено: задача «{0}» в Планировщике заданий, запуск через 15 с после входа, без запроса UAC. Если переместите FoxideHelper.exe — включите заново.", Autostart.TaskName)
-                    : L.T("Выключено.");
-                tAuto.Enabled = Program.IsAdmin;
-                page.PerformLayout();
-            };
-            bg.Controls.Add(tAuto);
-            bg.Controls.Add(autoState);
-            bg.Controls.Add(tTray);
-            bg.Controls.Add(tSens);
-            if (BatteryService.HasBattery) bg.Controls.Add(tBat);
-            bg.Controls.Add(tAlerts);
-            bg.Controls.Add(FormRow(L.T("Порог для SSD / NVMe"), cSsd, 230));
-            bg.Controls.Add(FormRow(L.T("Порог для HDD"), cHdd, 230));
-            bg.Controls.Add(FormRow(L.T("Проверять температуру"), cEvery, 230));
-            bg.Controls.Add(tHdd);
-            bg.Controls.Add(new Row { MinHeight = 38 }.Add(test, 280).Add(new Panel(), -1));
-            bg.Controls.Add(new TextBlock(L.T("Уведомление приходит в центр уведомлений Windows не чаще раза в 15 минут на диск и снова срабатывает, когда диск остынет на 3 °C ниже порога. Нажмите на уведомление, чтобы открыть этот диск."), TStyle.Small));
-            page.Controls.Add(bg);
-            syncAlerts();
-            Task.Run(() => Autostart.IsEnabled()).ContinueWith(t => BeginInvoke(new Action(() =>
-            {
-                if (tAuto.IsDisposed) return;
-                applying = true; tAuto.Checked = !t.IsFaulted && t.Result; applying = false;
-                tAuto.Enabled = Program.IsAdmin;
-                autoState.Text = !Program.IsAdmin ? L.T("Нужны права администратора.") : tAuto.Checked
-                    ? L.F("Включено: задача «{0}» в Планировщике заданий.", Autostart.TaskName)
-                    : L.T("Выключено.");
-                page.PerformLayout();
-            })));
-
-            var about = Card(L.T("О программе"));
-            var ver = typeof(MainForm).Assembly.GetName().Version;
-            about.Controls.Add(new TextBlock("Foxide Helper " + ver.Major + "." + ver.Minor + "." + ver.Build, TStyle.Bold));
-            about.Controls.Add(new TextBlock(L.T("Портативная утилита для дисков, памяти, процессора, видеокарты, аккумулятора и охлаждения. Установка не нужна — достаточно одного файла FoxideHelper.exe."), TStyle.Muted));
-            about.Controls.Add(new TextBlock(L.T("Папка данных (настройки, отчёты):") + " " + (Settings.DataDir ?? L.T("не удалось создать")), TStyle.Small));
-            var restart = new FlatButton(L.T("Перезапустить программу"), BtnKind.Secondary, "");
-            restart.Click += (s, e) => RestartApp();
-            var folder = new FlatButton(L.T("Открыть папку программы"), BtnKind.Ghost, "");
-            folder.Click += (s, e) =>
-            {
-                try { Process.Start("explorer.exe", "/select,\"" + Program.Exe + "\""); } catch { }
-            };
-            var data = new FlatButton(L.T("Открыть папку данных"), BtnKind.Ghost, "\uE8B7");
-            data.Click += (s, e) => { try { if (Settings.DataDir != null) Process.Start("explorer.exe", "\"" + Settings.DataDir + "\""); } catch { } };
-            about.Controls.Add(new Row { MinHeight = 38 }.Add(restart, 250).Add(folder, 250).Add(data, 250).Add(new Panel(), -1));
-            page.Controls.Add(about);
-
-            var upd = Card(L.T("Обновления"));
-            var tUpd = new Toggle(L.T("Проверять обновления при запуске"), Settings.CheckUpdates);
-            tUpd.CheckedChanged += (s, e) => { Settings.CheckUpdates = tUpd.Checked; Settings.Save(); };
-            var checkNow = new FlatButton(L.T("Проверить обновления"), BtnKind.Secondary, "");
-            checkNow.Click += (s, e) => CheckForUpdates(true);
-            updStatus = new TextBlock(updLast ?? L.F("Текущая версия {0}.", Updater.CurrentText), TStyle.Muted);
-            upd.Controls.Add(tUpd);
-            upd.Controls.Add(new Row { MinHeight = 38 }.Add(checkNow, 250).Add(new Panel(), -1));
-            upd.Controls.Add(updStatus);
-            upd.Controls.Add(new TextBlock(L.T("Обновления скачиваются из релизов GitHub-репозитория программы. Перед установкой проверяются размер и контрольная сумма SHA-256 файла."), TStyle.Small));
-            page.Controls.Add(upd);
-
-            var stats = Card(L.T("Статистика и отчёты о сбоях"));
-            var tStats = new Toggle(L.T("Отправлять анонимную статистику и отчёты о сбоях"), Settings.SendStats);
-            tStats.CheckedChanged += (s, e) => { Settings.SendStats = tStats.Checked; Settings.Save(); if (!tStats.Checked) Telemetry.DropPending(); };
-            stats.Controls.Add(tStats);
-            stats.Controls.Add(new TextBlock(L.T("Раз в день программа сообщает Foxide Studio версию программы и Windows, язык, число запусков, какими разделами и функциями пользовались, какие настройки включены и общие сведения о железе (сколько дисков каждого типа, производитель видеокарты, объём памяти, есть ли батарея), а при сбое — текст ошибки. Имени ПК, имени пользователя, моделей, серийных номеров и содержимого дисков в отчётах нет: копия программы отличается только случайным номером, созданным при первом запуске."), TStyle.Small));
-            page.Controls.Add(stats);
-            page.Controls.Add(SettingsPawnCard());
-
-            var support = Card(L.T("Поддержать проект"));
-            support.Controls.Add(new TextBlock(L.T("Foxide Helper бесплатный и с открытым исходным кодом. Если программа вам помогла, поддержите разработку на Patreon."), TStyle.Muted));
-            var bPat = new FlatButton(L.T("Поддержать на Patreon"), BtnKind.Primary, "");
-            bPat.Click += (s, e) => { Telemetry.Count("action.patreon_settings"); OpenUrl(PatreonUrl); };
-            var bGit = new FlatButton(L.T("Исходный код на GitHub"), BtnKind.Ghost, "");
-            bGit.Click += (s, e) => { Telemetry.Count("action.github"); OpenUrl(RepoUrl); };
-            support.Controls.Add(new Row { MinHeight = 38 }.Add(bPat, 250).Add(bGit, 250).Add(new Panel(), -1));
-            page.Controls.Add(support);
-
-            EndPage();
-        }
+        /// <summary>A test or an operation runs: the page stays until it ends (see Locked).</summary>
+        void SetBusy(bool b) { busy = b; }
 
         // ---------------------------------------------------------------- self-test hooks
         public void ForTest(string sectionId, int tabIndex)
@@ -2551,7 +2046,7 @@ namespace FoxideDisk
             if (sectionId == "fans" && Demo.On)
             {   // diagnostics: two fan blocks (curve + fixed) without real fans
                 FanCurves.Set("board.0", new FanCfg { Mode = "curve", Pct = 50, Src = "cpu", Min = 20, Curve = FanCurves.Preset("balanced") });
-                FanCurves.Set("gpu.0.0", new FanCfg { Mode = "fixed", Pct = 55, Src = "gpu", Min = 30, Curve = FanCurves.Preset("quiet") });
+                FanCurves.Set("gpu.0.0", new FanCfg { Mode = "fixed", Pct = 55, React = "sharp", Src = "gpu", Min = 30, Curve = FanCurves.Preset("quiet") });
                 SelectSection("cooling");
                 var c = Card(L.T("Вентиляторы"));
                 Action r1, r2;
@@ -2560,17 +2055,17 @@ namespace FoxideDisk
                 page.Controls.Insert(0, c);
                 return;
             }
+            if (tabIndex >= 0) tab = tabIndex;
             if (sectionId != null) SelectSection(sectionId);
-            if (tabIndex >= 0 && Array.IndexOf(SystemSections, sectionId) < 0 && Array.IndexOf(AccIds, sectionId) < 0) SelectTab(tabIndex);
         }
 
         public void ScrollPage(int y) { pageScroll.ScrollToVerticalOffset(y); pageScroll.UpdateLayout(); }
 
         public bool SelectDiskNumber(int n)
         {
-            var d = Filtered().FirstOrDefault(x => x.Number == n);
+            var d = disks.FirstOrDefault(x => x.Number == n);
             if (d == null) return false;
-            BuildList(); ShowDisk(d);
+            ShowDisk(d);
             return true;
         }
     }

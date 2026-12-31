@@ -67,6 +67,8 @@ namespace FoxideDisk
         public string Name, Vendor;
         public bool Integrated;
         public double? TempC, LoadPct, ClockMHz, MemClockMHz, PowerW, FanPct, MemUsedMB, MemTotalMB;
+        public double? HotSpotC, MemTempC, VoltageV, MemCtlPct, PowerLimitW;       // sensor server (HwSensorsLive.GpuOnly)
+        public bool? ThermalThrottle, PowerLimited;                                 // NVIDIA: clocks are reduced right now by heat / by the power limit
         public int? FanRpm;
         public string Source;                // "NVML" | "ADL" | "Windows" | null
     }
@@ -168,6 +170,7 @@ namespace FoxideDisk
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int DevMem(IntPtr dev, out Mem m);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int DevPci(IntPtr dev, out Pci p);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int DevFanRpm(IntPtr dev, ref FanRpm f);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int DevU64(IntPtr dev, out ulong v);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int DevMinMax(IntPtr dev, out uint min, out uint max);
 
         public const int NOT_FOUND = 13;     // NVML_ERROR_FUNCTION_NOT_FOUND (also used for a missing export)
@@ -183,6 +186,7 @@ namespace FoxideDisk
         public static DevFanU GetFan;
         public static DevFanSet SetFan;
         public static DevFan SetFanDefault;
+        public static DevU64 GetThrottle;
         public static DevUtil GetUtil;
         public static DevMem GetMem;
         public static DevPci GetPci;
@@ -221,6 +225,7 @@ namespace FoxideDisk
             GetFan = HwNative.Fn<DevFanU>(lib, "nvmlDeviceGetFanSpeed_v2");
             SetFan = HwNative.Fn<DevFanSet>(lib, "nvmlDeviceSetFanSpeed_v2");
             SetFanDefault = HwNative.Fn<DevFan>(lib, "nvmlDeviceSetDefaultFanSpeed_v2");
+            GetThrottle = HwNative.Fn<DevU64>(lib, "nvmlDeviceGetCurrentClocksThrottleReasons") ?? HwNative.Fn<DevU64>(lib, "nvmlDeviceGetCurrentClocksEventReasons");
             GetUtil = HwNative.Fn<DevUtil>(lib, "nvmlDeviceGetUtilizationRates");
             GetMem = HwNative.Fn<DevMem>(lib, "nvmlDeviceGetMemoryInfo");
             GetPci = HwNative.Fn<DevPci>(lib, "nvmlDeviceGetPciInfo_v3") ?? HwNative.Fn<DevPci>(lib, "nvmlDeviceGetPciInfo_v2");
@@ -340,7 +345,7 @@ namespace FoxideDisk
         static IntPtr AdlAlloc(int size) { return Marshal.AllocHGlobal(Math.Max(size, 1)); }
 
         public class Adapter { public int Index, Bus, VendorId; public string Name, Pnp; public int OdVersion; }
-        public class Reading { public double? TempC, LoadPct, ClockMHz, MemClockMHz, PowerW, FanPct; public int? FanRpm; }
+        public class Reading { public double? HotSpotC, MemTempC, VoltageV, MemCtlPct; public double? TempC, LoadPct, ClockMHz, MemClockMHz, PowerW, FanPct; public int? FanRpm; }
 
         IntPtr lib, ctx;
         CtxFn destroy;
@@ -429,7 +434,7 @@ namespace FoxideDisk
             try
             {
                 // Overdrive 8 (RX 5000+ / recent APUs): one call with the PM log
-                if (pmLog != null && a.OdVersion >= 8)
+                if (pmLog != null && (a.OdVersion >= 8 || a.OdVersion == 0))      // 0 — APUs often do not report the Overdrive version
                 {
                     IntPtr b = Buf(1 + 512);
                     try
@@ -438,9 +443,13 @@ namespace FoxideDisk
                         if (pmLog(ctx, a.Index, b) == 0)
                         {
                             Func<int, double?> s = k => I(b, 1 + k * 2) != 0 ? I(b, 2 + k * 2) : (double?)null;
-                            r.ClockMHz = Pos(s(1)); r.MemClockMHz = Pos(s(2)); r.TempC = Temp(s(8));
-                            double? rpm = s(17); if (rpm != null && rpm > 0) r.FanRpm = (int)rpm.Value;
-                            r.FanPct = Pct(s(18)); r.LoadPct = Pct(s(22)); r.PowerW = Pos(s(26));
+                            // ADL_PMLOG_*: 1 GFXCLK, 2 MEMCLK, 8 TEMPERATURE_EDGE, 14 FAN_RPM, 15 FAN_PERCENTAGE, 19 ACTIVITY_GFX, 23 ASIC_POWER, 28 TEMPERATURE_GFX, 30 GFX_POWER
+                            r.ClockMHz = Pos(s(1)); r.MemClockMHz = Pos(s(2)); r.TempC = Temp(s(8)) ?? Temp(s(28));
+                            double? rpm = s(14); if (rpm != null && rpm > 0) r.FanRpm = (int)rpm.Value;
+                            r.FanPct = r.FanRpm != null ? Pct(s(15)) : null; r.LoadPct = Pct(s(19)); r.PowerW = Pos(s(23)) ?? Pos(s(30));
+                            // 9 TEMPERATURE_MEM, 20 ACTIVITY_MEM, 21 GFX_VOLTAGE (mV), 27 TEMPERATURE_HOTSPOT
+                            r.MemTempC = Temp(s(9)); r.HotSpotC = Temp(s(27)); r.MemCtlPct = Pct(s(20));
+                            double? mv = s(21); if (mv != null && mv >= 300 && mv <= 2000) r.VoltageV = mv / 1000.0;
                         }
                     }
                     finally { Marshal.FreeHGlobal(b); }
@@ -873,12 +882,15 @@ namespace FoxideDisk
     {
         readonly object pollLock = new object();
         readonly List<GpuInfo> adapters;
+        HwNvApi nvapi; bool nvapiTried;
         IntPtr[] nvDev;                              // by GpuInfo.Index (Zero = not NVIDIA/NVML)
         bool nvOk;
         HwAdl adl;
         HwAdl.Adapter[] adlOf;
         PerformanceCounterCategory engineCat;
         Dictionary<string, CounterSample> enginePrev = new Dictionary<string, CounterSample>();
+        /// <summary>Sensor server: skip the slow WMI queries (thermal zones, memory probe, ACPI fans) — it has better sources.</summary>
+        public bool GpuOnly;
         bool zonesPerfOk = true, zonesAcpiOk = true, ramProbeChecked, ramProbeHasData;
         List<FanInfo> staticFans = new List<FanInfo>();
         DateTime staticFansAt = DateTime.MinValue;
@@ -961,10 +973,10 @@ namespace FoxideDisk
                 var gl = new List<GpuLive>();
                 var fl = new List<FanInfo>();
                 double? rt = null; string rn = null;
-                try { zones = ReadZones(); } catch { }
+                if (!GpuOnly) try { zones = ReadZones(); } catch { }
                 try { ReadGpus(gl, fl); } catch { }
-                try { ReadRam(out rt, out rn); } catch { }
-                try { fl.AddRange(StaticFans()); } catch { }
+                if (!GpuOnly) try { ReadRam(out rt, out rn); } catch { }
+                if (!GpuOnly) try { fl.AddRange(StaticFans()); } catch { }
 
                 double? ct = null; string cs = null, cn;
                 if (zones.Count > 0) { ct = zones.Max(z => z.TempC); cs = "ACPI"; cn = L.T("Температура ACPI-зоны: близка к процессорной, но это не датчик ядра"); }
@@ -1059,7 +1071,8 @@ namespace FoxideDisk
                         v = HwNvml.U(HwNvml.GetClock, d, 0); if (v != null) r.ClockMHz = v;
                         v = HwNvml.U(HwNvml.GetClock, d, 2); if (v != null) r.MemClockMHz = v;
                         v = HwNvml.U(HwNvml.GetPower, d); if (v != null) r.PowerW = Math.Round(v.Value / 1000.0, 1);
-                        try { HwNvml.Util u; if (HwNvml.GetUtil != null && HwNvml.GetUtil(d, out u) == 0) r.LoadPct = u.gpu; } catch { }
+                        try { HwNvml.Util u; if (HwNvml.GetUtil != null && HwNvml.GetUtil(d, out u) == 0) { r.LoadPct = u.gpu; r.MemCtlPct = u.memory; } } catch { }
+                        if (GpuOnly) ReadNvExtra(r, d, g);
                         try
                         {
                             HwNvml.Mem m;
@@ -1096,6 +1109,7 @@ namespace FoxideDisk
                     if (a.TempC != null || a.LoadPct != null || a.FanPct != null || a.FanRpm != null) r.Source = "ADL";
                     r.TempC = a.TempC; r.LoadPct = a.LoadPct; r.ClockMHz = a.ClockMHz; r.MemClockMHz = a.MemClockMHz; r.PowerW = a.PowerW;
                     r.FanPct = a.FanPct; r.FanRpm = a.FanRpm;
+                    r.HotSpotC = a.HotSpotC; r.MemTempC = a.MemTempC; r.VoltageV = a.VoltageV; r.MemCtlPct = a.MemCtlPct;
                     if (a.FanPct != null || a.FanRpm != null)
                         fl.Add(new FanInfo
                         {
@@ -1112,6 +1126,20 @@ namespace FoxideDisk
                 }
                 gl.Add(r);
             }
+        }
+
+        /// <summary>Hot spot, memory temperature, voltage and throttling of an NVIDIA card (sensor server only).</summary>
+        void ReadNvExtra(GpuLive r, IntPtr d, GpuInfo g)
+        {
+            uint? lim = HwNvml.U(HwNvml.GetPowerLimit, d); if (lim != null) r.PowerLimitW = lim.Value / 1000.0;
+            try
+            {
+                ulong why;      // 0x04 power cap, 0x80 power brake; 0x20 / 0x40 thermal slowdown (driver / hardware)
+                if (HwNvml.GetThrottle != null && HwNvml.GetThrottle(d, out why) == 0) { r.ThermalThrottle = (why & 0x60) != 0; r.PowerLimited = (why & 0x84) != 0; }
+            }
+            catch { }
+            if (!nvapiTried) { nvapiTried = true; try { nvapi = HwNvApi.Open(); } catch { } }
+            if (nvapi != null) nvapi.Read(g.Bus, r);
         }
 
         /// <summary>Busiest engine type per adapter LUID from the "GPU Engine" counters (as Task Manager shows it).</summary>

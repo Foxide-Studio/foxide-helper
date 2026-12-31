@@ -19,25 +19,42 @@ namespace FoxideDisk
         public string Mode = "auto";            // auto | fixed | curve
         public int Pct = 60;                    // fixed speed
         public string Src = "cpu";              // cpu | gpu | max | ram | b:<board sensor name>
+        public string React = "smooth";         // how sharply the fan reacts: smooth | medium | sharp
         public int Min = 0;                     // the curve never goes below this
         public List<int[]> Curve = FanCurves.Preset("balanced");
 
         public FanCfg Clone()
         {
-            return new FanCfg { Mode = Mode, Pct = Pct, Src = Src, Min = Min, Curve = Curve.Select(p => new[] { p[0], p[1] }).ToList() };
+            return new FanCfg { Mode = Mode, Pct = Pct, Src = Src, React = React, Min = Min, Curve = Curve.Select(p => new[] { p[0], p[1] }).ToList() };
         }
     }
 
     /// <summary>
-    /// Fan curves (the same mechanics as the fLink node agent): every sensor poll the program reads the chosen temperature
-    /// and sets the fan speed from the curve — spin-up is fast (up to +20 % per step), slow-down is smooth (−4 % per step),
-    /// cooling by less than 3 °C does not lower the speed, an unreadable sensor means 100 %. Settings are kept in
+    /// Fan curves: the chosen temperature is smoothed and turned into a target speed, and the fan moves to it gradually, in
+    /// small steps twice a second; how fast — FanCfg.React (faster when it is hot). Cooling by less than 3 °C does not lower the speed, a sensor
+    /// that stays unreadable for 10 s means 100 %. Settings are kept in
     /// settings.ini (Settings.FanCurves); control works while the program is open (also when it sits in the tray).
     /// </summary>
     public static class FanCurves
     {
-        public const int StepUp = 20, StepDown = 4;
-        public const double Hyst = 3.0;
+        public const double RateUrgent = 10;    // % per second, at least
+
+        /// <summary>Reaction of a fan: speeds in % per second, times in seconds.</summary>
+        public class Reaction
+        {
+            public double UpMin, UpMax, Gap;    // speed-up: distance to the target / Gap, within UpMin…UpMax
+            public double Down, DownDelay;      // slow-down, and how long the target must stay lower before it starts
+            public double Smooth;               // time constant of the temperature filter
+        }
+        static readonly Reaction smooth = new Reaction { UpMin = 1, UpMax = 4, Gap = 5, Down = 1, DownDelay = 12, Smooth = 12 };
+        static readonly Reaction medium = new Reaction { UpMin = 2, UpMax = 7, Gap = 3, Down = 2, DownDelay = 6, Smooth = 6 };
+        static readonly Reaction sharp = new Reaction { UpMin = 5, UpMax = 15, Gap = 1, Down = 5, DownDelay = 2, Smooth = 1.5 };
+        public static readonly string[] Reactions = { "smooth", "medium", "sharp" };
+        public static Reaction ReactionOf(FanCfg c) { return c.React == "sharp" ? sharp : c.React == "medium" ? medium : smooth; }
+
+        public const double Hyst = 3.0;         // °C
+        public const double HotC = 85;          // from here on: no smoothing, urgent rate
+        public const double LostSec = 10;       // sensor unreadable for this long → 100 %
         public const int TMin = 20, TMax = 100;
         public static readonly object Sync = new object();
         static readonly Dictionary<string, FanCfg> cfg = new Dictionary<string, FanCfg>();
@@ -98,6 +115,7 @@ namespace FoxideDisk
                         int t, p;
                         if (tp.Length == 2 && int.TryParse(tp[0], out t) && int.TryParse(tp[1], out p)) pts.Add(new[] { Clamp(t, 0, 110), Clamp(p, 0, 100) });
                     }
+                    if (f.Length > 6 && Reactions.Contains(f[6])) c.React = f[6];
                     if (pts.Count >= 2) c.Curve = pts.OrderBy(p => p[0]).ToList();
                     cfg[f[0]] = c;
                 }
@@ -109,7 +127,7 @@ namespace FoxideDisk
         {
             Settings.FanCurves = string.Join(";", cfg
                 .Select(kv => kv.Key + "#" + kv.Value.Mode + "#" + kv.Value.Pct + "#" + Uri.EscapeDataString(kv.Value.Src ?? "cpu") + "#" + kv.Value.Min + "#" +
-                              string.Join(",", kv.Value.Curve.Select(p => p[0] + ":" + p[1]).ToArray())).ToArray());
+                              string.Join(",", kv.Value.Curve.Select(p => p[0] + ":" + p[1]).ToArray()) + "#" + kv.Value.React).ToArray());
             if (!Demo.On) Settings.Save();
         }
 
@@ -129,6 +147,53 @@ namespace FoxideDisk
         }
 
         public static bool AnyManual { get { lock (Sync) { Load(); return cfg.Values.Any(c => c.Mode != "auto"); } } }
+
+        /// <summary>State of one fan between regulator steps. Pure calculation, no hardware access.</summary>
+        public class Ramp
+        {
+            public double? Pos;                 // current speed, fractional
+            double? avg, held;                  // smoothed temperature; the same with hysteresis
+            double lost;                        // seconds without a reading
+            double below;                       // seconds the target has been lower than the speed
+            string src;
+
+            public bool SensorLost { get { return lost >= LostSec; } }
+
+            /// <summary>Target speed for the reading t (null — unreadable) after dt seconds.</summary>
+            public int Target(FanCfg c, double? t, double dt)
+            {
+                if (src != c.Src) { src = c.Src; avg = held = null; lost = 0; }
+                if (!t.HasValue)
+                {
+                    lost += dt;
+                    if (SensorLost) { avg = held = null; return 100; }
+                    if (!held.HasValue) return (int)Math.Round(Pos ?? 100);   // a short gap: keep the speed
+                }
+                else
+                {
+                    lost = 0;
+                    avg = !avg.HasValue || t.Value >= HotC ? t.Value : avg.Value + (t.Value - avg.Value) * (1 - Math.Exp(-dt / ReactionOf(c).Smooth));
+                    // the held value follows a rise at once and a fall 3 °C behind — small swings change nothing, large ones make no jump
+                    held = !held.HasValue ? avg.Value : Math.Max(avg.Value, Math.Min(held.Value, avg.Value + Hyst));
+                }
+                return Math.Max(At(c.Curve, held.Value), Clamp(c.Min, 0, 100));
+            }
+
+            /// <summary>Move towards the target for dt seconds; returns the speed to set.</summary>
+            public int Move(FanCfg c, int target, double dt, bool urgent)
+            {
+                if (!Pos.HasValue) Pos = target;
+                double p = Pos.Value; var r = ReactionOf(c);
+                if (target >= p)
+                {
+                    below = 0;
+                    // a small gap is closed slowly, a large one at the full rate
+                    Pos = Math.Min(target, p + Math.Max(urgent ? RateUrgent : r.UpMin, Math.Min(r.UpMax, (target - p) / r.Gap)) * dt);
+                }
+                else if ((below += dt) > r.DownDelay || c.Mode == "fixed") Pos = Math.Max(target, p - r.Down * dt);   // a speed set by hand needs no delay
+                return (int)Math.Round(Pos.Value);
+            }
+        }
 
         static int Clamp(int v, int lo, int hi) { return Math.Max(lo, Math.Min(hi, v)); }
     }

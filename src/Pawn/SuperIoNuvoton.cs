@@ -274,7 +274,7 @@ namespace FoxideDisk
                 if (c > 125 || c < -55 || OpenInput(src, c)) continue;
                 // the "seen" mark first: later registers for the same source have no fractional bit
                 seen.Add(src);
-                list.Add(new BoardValue { Name = SourceName(src), Value = c, Kind = "temp" });
+                list.Add(new BoardValue { Name = SourceName(src), Value = c, Kind = "temp", Idx = SourceIdx(src) });
             }
             foreach (var a in alts)
             {
@@ -282,7 +282,7 @@ namespace FoxideDisk
                 int c = (sbyte)Rd(a[1]);
                 if (c <= 0 || c > 125 || OpenInput(a[0], c)) continue;
                 seen.Add(a[0]);
-                list.Add(new BoardValue { Name = SourceName(a[0]), Value = c, Kind = "temp" });
+                list.Add(new BoardValue { Name = SourceName(a[0]), Value = c, Kind = "temp", Idx = SourceIdx(a[0]) });
             }
         }
 
@@ -296,15 +296,33 @@ namespace FoxideDisk
 
         void ReadVolts(List<BoardValue> list)
         {
-            AddVolt(list, L.T("Напряжение ядра процессора"), Rd(0x480) * 0.008);
-            AddVolt(list, "+3.3 V", Rd(0x483) * 0.016);
-            AddVolt(list, L.T("+3.3 V дежурное"), Rd(0x487) * 0.016);
-            if ((Rd(0x005D) & 1) != 0) AddVolt(list, L.T("Батарейка CMOS"), Rd(0x488) * 0.016);
+            AddVolt(list, L.T("Напряжение ядра процессора"), Rd(0x480) * 0.008, 0);
+            AddVolt(list, "+3.3 V", Rd(0x483) * 0.016, 3);
+            AddVolt(list, L.T("+3.3 V дежурное"), Rd(0x487) * 0.016, 7);
+            if ((Rd(0x005D) & 1) != 0) AddVolt(list, L.T("Батарейка CMOS"), Rd(0x488) * 0.016, 8);
+            // the other inputs: the board wiring (dividers) is unknown, so the pin voltage is shown
+            foreach (int i in new[] { 1, 2, 4, 5, 6, 9, 10, 11, 12, 13, 14 })
+                AddVolt(list, i == 2 ? "AVCC" : L.F("Напряжение {0}", i + 1), Rd(0x480 + i) * (i == 2 ? 0.016 : 0.008), i);
         }
 
-        static void AddVolt(List<BoardValue> list, string name, double v)
+        static void AddVolt(List<BoardValue> list, string name, double v, int idx)
         {
-            if (v > 0) list.Add(new BoardValue { Name = name, Value = Math.Round(v, 3), Kind = "voltage" });
+            if (v > 0) list.Add(new BoardValue { Name = name, Value = Math.Round(v, 3), Kind = "voltage", Idx = idx });
+        }
+
+        /// <summary>Sensor numbers as LibreHardwareMonitor gives them: 0 — CPU (PECI), 1 — CPUTIN, 2 — SYSTIN, 3…7 — AUXTIN; others from 20.</summary>
+        static int SourceIdx(int src)
+        {
+            return src == 16 ? 0 : src == 2 ? 1 : src == 1 ? 2 : src >= 3 && src <= 7 ? src : 20 + src;
+        }
+
+        public override string GetSaved(int i) { return i < pwmCount && saved[i] ? savedMode[i] + "," + savedCmd[i] : null; }
+
+        public override void SetSaved(int i, string state)
+        {
+            var p = state.Split(',');
+            if (i >= pwmCount || p.Length != 2) return;
+            savedMode[i] = byte.Parse(p[0]); savedCmd[i] = byte.Parse(p[1]); saved[i] = true;
         }
 
         string SourceName(int src)

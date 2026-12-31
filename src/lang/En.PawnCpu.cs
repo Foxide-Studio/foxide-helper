@@ -17,6 +17,8 @@
             "E-ядро #{0}", "E-Core #{0}",
             "Ядро #{0}", "Core #{0}",
             "CCD{0} (Tdie)", "CCD{0} (Tdie)",
+            "Память (RAPL)", "Memory (RAPL)",
+            "Вся платформа", "Whole platform",
         };
     }
 }

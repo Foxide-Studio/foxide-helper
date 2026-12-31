@@ -36,6 +36,7 @@
             "Окружающий воздух", "Ambient",
             "Другой датчик", "Other sensor",
             "Вентиляторами этого ноутбука Dell управляет BIOS — ручное управление не поддерживается.", "The BIOS controls the fans of this Dell laptop — manual control is not supported.",
+            "Напряжение {0}", "Voltage {0}",
         };
     }
 }

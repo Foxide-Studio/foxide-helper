@@ -13,6 +13,8 @@ namespace FoxideDisk
         public double? Percent;      // current PWM duty (0..100) or the Dell speed level as a percentage
         public bool CanControl;      // the program can set a manual PWM on this channel
         public bool Manual;          // the program has put the channel into manual mode
+        public int Chip;             // index of the chip in PawnBoard.ChipNames
+        public int Local;            // channel number inside the chip (0-based)
     }
 
     /// <summary>A temperature (°C, Kind = "temp") or a voltage (V, Kind = "voltage") of the motherboard chip.</summary>
@@ -21,6 +23,8 @@ namespace FoxideDisk
         public string Name;
         public double Value;
         public string Kind;
+        public int Idx = -1;         // stable sensor number inside the chip for the sensor server (-1 — not numbered)
+        public int Chip;             // index of the chip in PawnBoard.ChipNames
     }
 
     /// <summary>
@@ -38,6 +42,12 @@ namespace FoxideDisk
         List<BoardValue> values = new List<BoardValue>();
         bool disposed;
         EventHandler exitHook;
+
+        /// <summary>Set by the sensor server only: remember the chip's own fan mode in this file, so that a killed and
+        /// restarted server can still give the fans back to the BIOS. The main window must not use it — closing the
+        /// window would otherwise reset the fans the server controls.</summary>
+        public static string StateFile;
+        public List<string> ChipNames { get { lock (sync) { var l = new List<string>(); foreach (var c in chips) l.Add(c.Name); return l; } } }
 
         public List<BoardFan> Fans { get { lock (sync) return new List<BoardFan>(fans); } }
         public List<BoardValue> Values { get { lock (sync) return new List<BoardValue>(values); } }
@@ -79,6 +89,7 @@ namespace FoxideDisk
                 b.ChipName = string.Join(" + ", names.ToArray());
                 int idx = 0;
                 foreach (var c in b.chips) { c.FirstIndex = idx; idx += c.FanCount; }
+                b.LoadState();
                 b.exitHook = delegate { try { b.RestoreAll(); } catch { } };
                 try { AppDomain.CurrentDomain.ProcessExit += b.exitHook; } catch { }
                 b.Update();
@@ -99,9 +110,13 @@ namespace FoxideDisk
                 if (disposed) return;
                 var nf = new List<BoardFan>();
                 var nv = new List<BoardValue>();
+                int n = 0;
                 foreach (var c in chips)
                 {
                     try { c.Update(); } catch { }
+                    foreach (var f in c.Fans) { f.Chip = n; f.Local = f.Index - c.FirstIndex; }
+                    foreach (var v in c.Values) v.Chip = n;
+                    n++;
                     nf.AddRange(c.Fans);
                     nv.AddRange(c.Values);
                 }
@@ -118,8 +133,8 @@ namespace FoxideDisk
             return null;
         }
 
-        /// <summary>Manual PWM (clamped to 20..100 %). The chip's own mode and value are saved the first time.</summary>
-        public bool SetFanPercent(int index, int percent, out string why)
+        /// <summary>Manual PWM (clamped to min..100 %, 20 by default). The chip's own mode and value are saved the first time.</summary>
+        public bool SetFanPercent(int index, int percent, out string why, int min = 20)
         {
             why = null;
             try
@@ -130,9 +145,11 @@ namespace FoxideDisk
                     int local;
                     var c = ChipOf(index, out local);
                     if (c == null) { why = L.T("Нет такого вентилятора."); return false; }
-                    if (percent < 20) percent = 20;
+                    if (percent < min) percent = min;
                     if (percent > 100) percent = 100;
-                    return c.SetPercent(local, percent, out why);
+                    bool ok = c.SetPercent(local, percent, out why);
+                    SaveState();
+                    return ok;
                 }
             }
             catch (Exception ex) { why = ex.Message; return false; }
@@ -149,7 +166,9 @@ namespace FoxideDisk
                     int local;
                     var c = ChipOf(index, out local);
                     if (c == null) { why = L.T("Нет такого вентилятора."); return false; }
-                    return c.Restore(local, out why);
+                    bool ok = c.Restore(local, out why);
+                    SaveState();
+                    return ok;
                 }
             }
             catch (Exception ex) { why = ex.Message; return false; }
@@ -166,7 +185,49 @@ namespace FoxideDisk
                         try { string w; c.Restore(i, out w); } catch { }
                     }
                 }
+                SaveState();
             }
+        }
+
+        // ---------------------------------------------------------------- saved chip modes (sensor server)
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern ulong GetTickCount64();
+        static long BootMinute() { return (long)(DateTime.UtcNow - new DateTime(2000, 1, 1)).TotalMinutes - (long)(GetTickCount64() / 60000); }
+        string stateText;
+
+        /// <summary>Line 1 — boot time (registers are reset by a reboot), then "chip name|channel|bytes".</summary>
+        void SaveState()
+        {
+            if (StateFile == null || disposed) return;
+            try
+            {
+                var sb = new System.Text.StringBuilder();
+                foreach (var c in chips)
+                    for (int i = 0; i < c.FanCount; i++) { string st = c.GetSaved(i); if (st != null) sb.Append(c.Name + "|" + i + "|" + st + "\n"); }
+                string t = sb.ToString();
+                if (t == stateText) return;
+                if (t.Length == 0) File.Delete(StateFile); else File.WriteAllText(StateFile, BootMinute() + "\n" + t);
+                stateText = t;
+            }
+            catch { }
+        }
+
+        void LoadState()
+        {
+            if (StateFile == null) return;
+            try
+            {
+                if (!File.Exists(StateFile)) return;
+                var lines = File.ReadAllLines(StateFile);
+                long boot;
+                if (lines.Length < 2 || !long.TryParse(lines[0], out boot) || Math.Abs(boot - BootMinute()) > 3) { File.Delete(StateFile); return; }
+                for (int k = 1; k < lines.Length; k++)
+                {
+                    var p = lines[k].Split('|'); int i;
+                    if (p.Length != 3 || !int.TryParse(p[1], out i)) continue;
+                    foreach (var c in chips) if (c.Name == p[0] && i >= 0 && i < c.FanCount) c.SetSaved(i, p[2]);
+                }
+            }
+            catch { }
         }
 
         public void Dispose()
@@ -208,6 +269,9 @@ namespace FoxideDisk
         public abstract bool SetPercent(int local, int percent, out string why);
         public abstract bool Restore(int local, out string why);
         public virtual string Report() { return Name; }
+        /// <summary>The chip's own mode of a channel we have taken over ("1,2,3") or null.</summary>
+        public virtual string GetSaved(int local) { return null; }
+        public virtual void SetSaved(int local, string state) { }
         public abstract void Close();
 
         protected static string FanName(int n) { return L.F("Вентилятор {0}", n); }

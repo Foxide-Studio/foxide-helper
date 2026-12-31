@@ -18,7 +18,9 @@ namespace FoxideDisk
         public string Name;
         public double Value;
         public string Kind;     // "temp" (°C) | "power" (W) | "clock" (MHz)
+        public string Key;      // language-independent key: "pkg" | "max" | "tctl" | "ccd:N" | "core:N" | "cores" | "gfx" | "dram" | "platform"
         public CpuSensor() { }
+        public CpuSensor(string name, double value, string kind, string key) { Name = name; Value = value; Kind = kind; Key = key; }
         public CpuSensor(string name, double value, string kind) { Name = name; Value = value; Kind = kind; }
         public override string ToString() { return Name + " = " + Value.ToString("0.0") + " " + Kind; }
     }
@@ -37,6 +39,11 @@ namespace FoxideDisk
         double? packageTemp, packagePower;
         public double? PackageTemp { get { return packageTemp; } }
         public double? PackagePower { get { return packagePower; } }
+        /// <summary>Core voltages (VID), V: Key "core:N". Filled by Read() when WantVolts is set (sensor server).</summary>
+        public bool WantVolts;
+        public List<CpuSensor> Volts = new List<CpuSensor>();
+        /// <summary>Intel, with WantVolts: the processor lowers its clocks right now because of heat / because of a power limit.</summary>
+        public bool? ThermalThrottle, PowerLimited;
 
         PawnModule mod;
         readonly object sync = new object();
@@ -48,6 +55,7 @@ namespace FoxideDisk
         sealed class Core
         {
             public string Name;
+            public int No;
             public ushort Group;
             public ulong Mask;
             public double TjMax;
@@ -63,7 +71,7 @@ namespace FoxideDisk
         sealed class Energy
         {
             public uint Msr;
-            public string Name;
+            public string Name, Key;
             public bool IsPackage;
             public uint Last;
             public bool Have, Moved;
@@ -100,6 +108,7 @@ namespace FoxideDisk
         // Intel
         const uint IA32_THERM_STATUS = 0x19C, IA32_PACKAGE_THERM_STATUS = 0x1B1, MSR_TEMPERATURE_TARGET = 0x1A2;
         const uint MSR_RAPL_POWER_UNIT = 0x606, MSR_PKG_ENERGY_STATUS = 0x611, MSR_PP0_ENERGY_STATUS = 0x639, MSR_PP1_ENERGY_STATUS = 0x641;
+        const uint MSR_DRAM_ENERGY_STATUS = 0x619, MSR_PLATFORM_ENERGY_STATUS = 0x64D, IA32_PERF_STATUS = 0x198, MSR_AMD_PSTATE_STATUS = 0xC0010293;
         const uint MSR_PLATFORM_INFO = 0xCE, IA32_MPERF = 0xE7, IA32_APERF = 0xE8;
         // AMD
         const uint MSR_PWR_UNIT = 0xC0010299, MSR_CORE_ENERGY_STAT = 0xC001029A, MSR_PKG_ENERGY_STAT = 0xC001029B;
@@ -179,9 +188,11 @@ namespace FoxideDisk
             if (ReadMsr(MSR_RAPL_POWER_UNIT, out u))
             {
                 energyUnit = Math.Pow(0.5, (u >> 8) & 0x1F);
-                energies.Add(new Energy { Msr = MSR_PKG_ENERGY_STATUS, Name = L.T("Процессор (корпус)"), IsPackage = true });
-                energies.Add(new Energy { Msr = MSR_PP0_ENERGY_STATUS, Name = L.T("Ядра процессора") });
-                energies.Add(new Energy { Msr = MSR_PP1_ENERGY_STATUS, Name = L.T("Встроенная графика") });
+                energies.Add(new Energy { Msr = MSR_PKG_ENERGY_STATUS, Key = "pkg", Name = L.T("Процессор (корпус)"), IsPackage = true });
+                energies.Add(new Energy { Msr = MSR_PP0_ENERGY_STATUS, Key = "cores", Name = L.T("Ядра процессора") });
+                energies.Add(new Energy { Msr = MSR_PP1_ENERGY_STATUS, Key = "gfx", Name = L.T("Встроенная графика") });
+                energies.Add(new Energy { Msr = MSR_DRAM_ENERGY_STATUS, Key = "dram", Name = L.T("Память (RAPL)") });
+                energies.Add(new Energy { Msr = MSR_PLATFORM_ENERGY_STATUS, Key = "platform", Name = L.T("Вся платформа") });
             }
             Method = "IA32_THERM_STATUS, TjMax " + tjMaxPkg.ToString("0") + " °C" + (energyUnit > 0 ? ", RAPL" : "");
             return anyCore || pkgThermOk || energyUnit > 0;
@@ -247,7 +258,7 @@ namespace FoxideDisk
             {
                 energyUnit = Math.Pow(0.5, (u >> 8) & 0x1F);
                 coreEnergyUnit = energyUnit;
-                energies.Add(new Energy { Msr = MSR_PKG_ENERGY_STAT, Name = L.T("Процессор (корпус)"), IsPackage = true });
+                energies.Add(new Energy { Msr = MSR_PKG_ENERGY_STAT, Key = "pkg", Name = L.T("Процессор (корпус)"), IsPackage = true });
             }
             Method = "SMN Tctl" + (ccdPresent.Count > 0 ? "/Tccd" : "") + (tctlOffset > 0 ? " (Tctl − " + tctlOffset.ToString("0") + " °C)" : "")
                 + (energyUnit > 0 ? ", RAPL" : "");
@@ -276,14 +287,15 @@ namespace FoxideDisk
 
         void ReadIntel(List<CpuSensor> list, double dt)
         {
-            double? pkg = null;
+            double? pkg = null; bool hot = false, capped = false;
             if (pkgThermOk)
             {
                 ulong v;
-                if (ReadMsr(IA32_PACKAGE_THERM_STATUS, out v)) pkg = tjMaxPkg - ((v >> 16) & 0x7F);
+                if (ReadMsr(IA32_PACKAGE_THERM_STATUS, out v)) { pkg = tjMaxPkg - ((v >> 16) & 0x7F); hot = (v & 5) != 0; capped = (v & 0x400) != 0; }       // bit 0 — thermal throttling, 2 — PROCHOT, 10 — power limit
             }
             var temps = new List<CpuSensor>();
             var clocks = new List<CpuSensor>();
+            var volts = new List<CpuSensor>();
             double maxCore = double.MinValue;
             RunPinned(delegate (Core c)
             {
@@ -291,20 +303,26 @@ namespace FoxideDisk
                 if (ReadMsr(IA32_THERM_STATUS, out ts) && ((ts >> 31) & 1) != 0)
                 {
                     double t = c.TjMax - ((ts >> 16) & 0x7F);
-                    temps.Add(new CpuSensor(c.Name, t, "temp"));
+                    temps.Add(new CpuSensor(c.Name, t, "temp", "core:" + c.No));
                     if (t > maxCore) maxCore = t;
+                    if ((ts & 5) != 0) hot = true;
                 }
                 ReadClock(c, IA32_APERF, IA32_MPERF, clocks);
+                ulong pv;
+                if (WantVolts && ReadMsr(IA32_PERF_STATUS, out pv) && ((pv >> 32) & 0xFFFF) != 0)
+                    volts.Add(new CpuSensor(c.Name, ((pv >> 32) & 0xFFFF) / 8192.0, "voltage", "core:" + c.No));
             });
-            if (pkg.HasValue) list.Add(new CpuSensor(L.T("Процессор (корпус)"), pkg.Value, "temp"));
+            if (pkg.HasValue) list.Add(new CpuSensor(L.T("Процессор (корпус)"), pkg.Value, "temp", "pkg"));
             if (temps.Count > 0)
             {
-                list.Add(new CpuSensor(L.T("Ядра (макс.)"), maxCore, "temp"));
+                list.Add(new CpuSensor(L.T("Ядра (макс.)"), maxCore, "temp", "max"));
                 list.AddRange(temps);
             }
             packageTemp = pkg.HasValue ? pkg : (temps.Count > 0 ? maxCore : (double?)null);
             ReadEnergies(list, dt);
             list.AddRange(clocks);
+            Volts = volts;
+            if (WantVolts && (pkg.HasValue || temps.Count > 0)) { ThermalThrottle = hot; PowerLimited = capped; } else ThermalThrottle = PowerLimited = null;
         }
 
         void ReadAmd(List<CpuSensor> list, double dt)
@@ -324,13 +342,13 @@ namespace FoxideDisk
                 if ((t & 0x80000) != 0 || (t & 0x30000) == 0x30000) tctl -= 49;
                 if (tctlOffset > 0)
                 {
-                    list.Add(new CpuSensor("Tctl", tctl, "temp"));
-                    list.Add(new CpuSensor("Tdie", tctl - tctlOffset, "temp"));
+                    list.Add(new CpuSensor("Tctl", tctl, "temp", "tctlraw"));
+                    list.Add(new CpuSensor("Tdie", tctl - tctlOffset, "temp", "tctl"));
                     packageTemp = tctl - tctlOffset;
                 }
                 else
                 {
-                    list.Add(new CpuSensor("Tctl/Tdie", tctl, "temp"));
+                    list.Add(new CpuSensor("Tctl/Tdie", tctl, "temp", "tctl"));
                     packageTemp = tctl;
                 }
             }
@@ -339,14 +357,21 @@ namespace FoxideDisk
             {
                 if (!ccdOk[i] || (ccdRaw[i] & 0x800) == 0) continue;
                 double v = (ccdRaw[i] & 0x7FF) * 0.125 - 49;
-                if (v > -40 && v < 125) list.Add(new CpuSensor(L.F("CCD{0} (Tdie)", i + 1), v, "temp"));
+                if (v > -40 && v < 125) list.Add(new CpuSensor(L.F("CCD{0} (Tdie)", i + 1), v, "temp", "ccd:" + i));
             }
             ReadEnergies(list, dt);
             var clocks = new List<CpuSensor>();
             var powers = new List<CpuSensor>();
+            var volts = new List<CpuSensor>();
             RunPinned(delegate (Core c)
             {
                 ReadClock(c, AMD_APERF, AMD_MPERF, clocks);
+                ulong ps;
+                if (WantVolts && family != 0x1A && ReadMsr(MSR_AMD_PSTATE_STATUS, out ps))      // Zen 5 uses another VID scale
+                {
+                    double vid = 1.55 - 0.00625 * ((ps >> 14) & 0xFF);
+                    if (vid > 0.1) volts.Add(new CpuSensor(c.Name, vid, "voltage", "core:" + c.No));
+                }
                 if (coreEnergyUnit > 0 && !denied.Contains(MSR_CORE_ENERGY_STAT))
                 {
                     ulong e;
@@ -358,7 +383,7 @@ namespace FoxideDisk
                             uint d = unchecked(cur - c.LastE);
                             if (d != 0) c.EnergyMoved = true;
                             double w = d * coreEnergyUnit / dt;
-                            if (c.EnergyMoved && w < 1000) powers.Add(new CpuSensor(c.Name, w, "power"));
+                            if (c.EnergyMoved && w < 1000) powers.Add(new CpuSensor(c.Name, w, "power", "core:" + c.No));
                         }
                         c.LastE = cur; c.HaveE = true;
                     }
@@ -366,6 +391,7 @@ namespace FoxideDisk
             });
             list.AddRange(powers);
             list.AddRange(clocks);
+            Volts = volts;
         }
 
         void ReadEnergies(List<CpuSensor> list, double dt)
@@ -384,7 +410,7 @@ namespace FoxideDisk
                     double w = d * energyUnit / dt;
                     if ((e.Moved || e.IsPackage) && w < 2000)
                     {
-                        list.Add(new CpuSensor(e.Name, w, "power"));
+                        list.Add(new CpuSensor(e.Name, w, "power", e.Key));
                         if (e.IsPackage) packagePower = w;
                     }
                 }
@@ -403,7 +429,7 @@ namespace FoxideDisk
                 if (dm > 1000)
                 {
                     double f = baseMhz * da / dm;
-                    if (f > 50 && f < 9000) outList.Add(new CpuSensor(c.Name, f, "clock"));
+                    if (f > 50 && f < 9000) outList.Add(new CpuSensor(c.Name, f, "clock", "core:" + c.No));
                 }
             }
             c.LastA = a; c.LastM = m; c.HaveAM = true;
@@ -506,6 +532,7 @@ namespace FoxideDisk
                     else c.Name = L.F("E-ядро #{0}", ++eN);
                 }
                 else c.Name = L.F("Ядро #{0}", ++n2);
+                c.No = cores.Count;
                 cores.Add(c);
             }
         }

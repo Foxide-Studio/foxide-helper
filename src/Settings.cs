@@ -9,6 +9,9 @@ namespace FoxideDisk
     public static class Settings
     {
         public static int ThemeMode = 0;          // 0 system, 1 light, 2 dark
+        public static string Accent = "system";   // accent colour: "system" or #RRGGBB
+        public static int WinW = 1200, WinH = 780, SideWidth = 256;   // window and sidebar size
+        public static bool WinMax = false;
         public static int TestSizeMB = 1024;
         public static int RandomSeconds = 5;
         public static string DefaultFs = "NTFS";
@@ -34,6 +37,7 @@ namespace FoxideDisk
         public static bool TraySensors = true;       // tray menu: CPU / GPU / RAM temperatures
         public static bool TrayBattery = true;       // tray menu: battery charge and health
         public static string FanCurves = "";         // fan modes and curves: key#mode#pct#src#min#t:p,t:p;…
+        public static string Lights = "";            // lighting: device#mode#RRGGBB#brightness#speed#source;…
         public static string HomeSensors = "";        // Home → "My sensors": page|group|name;;page|group|name
         public static bool PawnOfferOff = false;     // "don't offer" on the driver install card
         public static bool UsePawnIo = true;         // use the PawnIO driver for CPU / board / memory sensors when it is installed
@@ -49,6 +53,14 @@ namespace FoxideDisk
         static string ResolvePath()
         {
             string dir = null;
+            string own = Environment.GetEnvironmentVariable("FH_DATA_DIR");      // checks of a new build: a separate data folder
+            if (!string.IsNullOrEmpty(own))
+            {
+                Directory.CreateDirectory(own); DataDir = own;
+                string f = Path.Combine(own, "settings.ini");
+                using (new FileStream(f, FileMode.OpenOrCreate, FileAccess.ReadWrite)) { }
+                return f;
+            }
             foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                                          Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) })
             {
@@ -120,6 +132,9 @@ namespace FoxideDisk
                     if (i > 0) d[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
                 }
                 ThemeMode = Int(d, "Theme", ThemeMode, 0, 2);
+                Accent = Str(d, "Accent", Accent);
+                WinW = Int(d, "WinW", WinW, 400, 10000); WinH = Int(d, "WinH", WinH, 300, 10000); WinMax = Bool(d, "WinMax", WinMax);
+                SideWidth = Int(d, "SideWidth", SideWidth, 220, 420);
                 TestSizeMB = Int(d, "TestSizeMB", TestSizeMB, 64, 8192);
                 RandomSeconds = Int(d, "RandomSeconds", RandomSeconds, 1, 60);
                 DefaultFs = Str(d, "DefaultFs", DefaultFs);
@@ -148,6 +163,7 @@ namespace FoxideDisk
                 UsePawnIo = Bool(d, "UsePawnIo", UsePawnIo);
                 PawnOfferOff = Bool(d, "PawnOfferOff", PawnOfferOff);
                 FanCurves = Str(d, "FanCurves", "");
+                Lights = Str(d, "Lights", "");
                 HomeSensors = Str(d, "HomeSensors", "");
                 SkipVersion = Str(d, "SkipVersion", "");
                 CollapsedCards.Clear();
@@ -165,6 +181,9 @@ namespace FoxideDisk
                 var sb = new StringBuilder();
                 sb.AppendLine("; Foxide Helper settings");
                 sb.AppendLine("Theme=" + ThemeMode);
+                sb.AppendLine("Accent=" + Accent);
+                sb.AppendLine("WinW=" + WinW); sb.AppendLine("WinH=" + WinH); sb.AppendLine("WinMax=" + WinMax);
+                sb.AppendLine("SideWidth=" + SideWidth);
                 sb.AppendLine("TestSizeMB=" + TestSizeMB);
                 sb.AppendLine("RandomSeconds=" + RandomSeconds);
                 sb.AppendLine("DefaultFs=" + DefaultFs);
@@ -193,6 +212,7 @@ namespace FoxideDisk
                 sb.AppendLine("UsePawnIo=" + UsePawnIo);
                 sb.AppendLine("PawnOfferOff=" + PawnOfferOff);
                 sb.AppendLine("FanCurves=" + FanCurves);
+                sb.AppendLine("Lights=" + Lights);
                 sb.AppendLine("HomeSensors=" + HomeSensors);
                 sb.AppendLine("SkipVersion=" + SkipVersion);
                 sb.AppendLine("CollapsedCards=" + string.Join(",", CollapsedCards));

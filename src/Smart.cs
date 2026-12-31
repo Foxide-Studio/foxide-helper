@@ -29,8 +29,10 @@ namespace FoxideDisk
         public List<SmartRow> Rows = new List<SmartRow>();
         public long? Temperature, PowerOnHours, Wear;
         public bool Nvme;
-        public int? Spare, SpareThreshold;
+        public int? Spare, SpareThreshold, CriticalWarning;
         public long MediaErrors;
+        public long? BytesRead, BytesWritten, PowerCycles;
+        public List<long> Temps = new List<long>();     // extra NVMe temperature sensors, °C
         public SmartRow Attr(int id) { return Rows.FirstOrDefault(r => r.AttrId == id); }
         public int Count(SmartState s) { return Rows.Count(r => r.State == s); }
     }
@@ -222,6 +224,7 @@ namespace FoxideDisk
                         break;
                     case 0x0C: case 0x04: case 0xC0: case 0xAE:
                         row.Value = N(low32); row.Norm = L.T("информационный"); row.State = SmartState.Info;
+                        if (id == 0x0C) rep.PowerCycles = low32;
                         break;
                     case 0xC1:
                         row.Value = N(low32);
@@ -268,7 +271,7 @@ namespace FoxideDisk
         static extern bool DeviceIoControl(SafeFileHandle h, uint code, IntPtr inBuf, int inSize, IntPtr outBuf, int outSize, out int returned, IntPtr ovl);
         const uint IOCTL_STORAGE_QUERY_PROPERTY = 0x2D1400;
 
-        static byte[] NvmeLog(int disk)
+        internal static byte[] NvmeLog(int disk)
         {
             foreach (uint access in new[] { Native.GENERIC_READ | Native.GENERIC_WRITE, 0u })
             {
@@ -325,7 +328,7 @@ namespace FoxideDisk
                 return r;
             };
 
-            int cw = b[0];
+            int cw = b[0]; rep.CriticalWarning = cw;
             var flags = new List<string>();
             if ((cw & 1) != 0) flags.Add(L.T("резерв ниже порога"));
             if ((cw & 2) != 0) flags.Add(L.T("температура вне допуска"));
@@ -348,6 +351,7 @@ namespace FoxideDisk
                 int k = b[200 + i * 2] | (b[201 + i * 2] << 8);
                 if (k <= 0) continue;
                 long t = k - 273;
+                rep.Temps.Add(t);
                 add(L.F("Датчик температуры {0}", i + 1), t + " °C", "< 80 °C", t >= 85 ? SmartState.Bad : t >= 80 ? SmartState.Warning : SmartState.Ok, null);
             }
 
@@ -366,6 +370,7 @@ namespace FoxideDisk
             add(L.T("Команд записи"), N(U64(b, 80)), L.T("информационный"), SmartState.Info, null);
             add(L.T("Время занятости контроллера"), L.F("{0} мин", N(U64(b, 96))), L.T("информационный"), SmartState.Info, null);
             add(L.T("Циклы включения"), N(U64(b, 112)), L.T("информационный"), SmartState.Info, null);
+            rep.BytesRead = dr * 512000; rep.BytesWritten = dw * 512000; rep.PowerCycles = U64(b, 112);
             long poh = U64(b, 128);
             rep.PowerOnHours = poh;
             add(L.T("Часы работы"), L.F("{0} ч  (≈ {1} дн.)", N(poh), N(poh / 24)), L.T("информационный"), SmartState.Info, null);

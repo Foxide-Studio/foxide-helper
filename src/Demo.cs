@@ -17,6 +17,7 @@ namespace FoxideDisk
         public static bool On;
         public static bool OpenSensors;
         public static string Lang;               // --lang=ru|en for screenshots          // --open-sensors: "All sensors" cards expanded for the shot
+        public static double W, H, ShotScale;    // --w=N --h=N --scale=N: window size and scale of the shot
         public static int ScrollY;               // --scroll=N: scroll the page before the shot
         public const string GpuName = "NVIDIA GeForce RTX 4070";
         const ulong GB = 1000UL * 1000 * 1000, GiB = 1UL << 30, MiB = 1UL << 20;
@@ -30,9 +31,21 @@ namespace FoxideDisk
             Settings.FilePath = null;               // never write the user's ini
             Settings.HomeSensors = Environment.GetEnvironmentVariable("FH_HOME_SENSORS") ?? "";
             Settings.LiveTemp = true; Settings.TempWindowMin = 10; Settings.TempIntervalSec = 2;
-            Settings.SidebarCollapsed = false; Settings.ShowVirtual = false; Settings.CollapsedCards.Clear();
+            Settings.SidebarCollapsed = Environment.GetEnvironmentVariable("FH_SHOT_NARROW") == "1"; Settings.SideWidth = 256; Settings.Accent = Environment.GetEnvironmentVariable("FH_SHOT_ACCENT") ?? "#0071E3"; Settings.ShowVirtual = false; Settings.CollapsedCards.Clear();
             Settings.CheckUpdates = true; Settings.SendStats = true; Settings.TempAlerts = true; Settings.MinimizeToTray = false;
             Settings.TestSizeMB = 1024; Settings.RandomSeconds = 5; Settings.DefaultFs = "NTFS"; Settings.DefaultStyle = "GPT";
+        }
+
+        /// <summary>Sample version history for the "Updates" page.</summary>
+        public static List<UpdateInfo> Releases()
+        {
+            Func<string, string, string, string, UpdateInfo> r = (v, d, en, ru) => new UpdateInfo { Version = v, Released = d + "T10:00:00Z", Page = MainForm.RepoUrl + "/releases/tag/v" + v, Url = "", Notes = L.Ru ? ru : en };
+            return new List<UpdateInfo>
+            {
+                r(Updater.CurrentText, "2026-12-30", "**A new interface**\n- sidebar with search and a page for every disk;\n- accent colour of the system or your own;\n- version history right in the program.", "**Новый интерфейс**\n- боковая панель с поиском и страницей для каждого диска;\n- акцентный цвет системы или свой;\n- история версий прямо в программе."),
+                r("1.4.2", "2026-12-12", "**Fan control by curves**\n- quiet, balanced and cool presets.", "**Кулеры по кривой**\n- профили «Тихо», «Баланс», «Прохладно»."),
+                r("1.4.1", "2026-12-08", "- Fixes.", "- Исправления."),
+            };
         }
 
         // ---------------------------------------------------------------- disks

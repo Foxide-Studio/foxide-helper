@@ -36,6 +36,7 @@
             "Если отказаться, напоминания об этой версии не будет — её можно установить в «Настройках» → «Обновления».", "If you decline, you won't be reminded about this version — you can install it in Settings → Updates.",
             "Обновление", "Update",
             "Обновить", "Update",
+            "Обновить список", "Refresh the list",
             "Дождитесь завершения текущей операции и повторите обновление в «Настройках» → «Обновления».", "Wait for the current operation to finish and retry the update in Settings → Updates.",
             "Скачиваю версию {0}… {1}%", "Downloading version {0}… {1}%",
             "Не удалось заменить файл программы:", "Could not replace the program file:",

@@ -188,7 +188,7 @@ namespace FoxideDisk
                     pawnInstalling = false;
                     if (err != null) FxMessage.Show(this, err, L.T("Драйвер PawnIO"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     ResetPawnSensors();
-                    if (section == "settings") BuildSettings();
+                    Rebuild("settings");
                 };
                 row.Add(install, 260);
             }
@@ -225,10 +225,10 @@ namespace FoxideDisk
                     if (IsDisposed) return;
                     if (ierr != null) FxMessage.Show(this, ierr, L.T("Драйвер PawnIO"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     ResetPawnSensors();
-                    if (section == "settings") BuildSettings();
+                    Rebuild("settings");
                 };
                 row.Add(upd, 230);
-                var remove = new FlatButton(L.T("Удалить драйвер PawnIO"), BtnKind.Danger, "\uE74D");
+                var remove = new FlatButton(L.T("Удалить драйвер PawnIO"), BtnKind.Secondary, "\uE74D");
                 remove.Click += async (s, e) =>
                 {
                     if (!FxMessage.Confirm(this, L.T("Удалить драйвер PawnIO"),
@@ -252,7 +252,7 @@ namespace FoxideDisk
                         catch (Exception ex) { return ex.Message; }
                     });
                     if (err != null) FxMessage.Show(this, err, L.T("Драйвер PawnIO"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    if (section == "settings") BuildSettings();
+                    Rebuild("settings");
                 };
                 row.Add(remove, 260);
             }

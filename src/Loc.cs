@@ -20,6 +20,8 @@ namespace FoxideDisk
         public static readonly string[] Codes = { "en", "ru", "sr-Latn" };
         public static readonly string[] Names = { "English", "Русский", "Srpski" };
 
+        public static System.Globalization.CultureInfo Culture { get { return System.Globalization.CultureInfo.GetCultureInfo(Ru ? "ru-RU" : Sr ? "sr-Latn-RS" : "en-US"); } }
+
         /// <summary>Known language code or "en".</summary>
         public static string Normalize(string code)
         {
@@ -54,10 +56,10 @@ namespace FoxideDisk
         static void Build()
         {
             var d = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var t in new[] { EnCore, EnMainForm, EnViews, EnServices, EnHardware, EnBattery, EnPawnCpu, EnPawnBoard, EnPawnMem, EnDisk })
+            foreach (var t in new[] { EnCore, EnMainForm, EnViews, EnLights, EnServices, EnHardware, EnBattery, EnPawnCpu, EnPawnBoard, EnPawnMem, EnDisk, EnShell })
                 for (int i = 0; i + 1 < t.Length; i += 2) d[t[i]] = t[i + 1];
             var s = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var t in new[] { SrCore, SrMainForm, SrViews, SrServices, SrHardware, SrBattery, SrPawnCpu, SrPawnBoard, SrPawnMem, SrDisk })
+            foreach (var t in new[] { SrCore, SrMainForm, SrViews, SrLights, SrServices, SrHardware, SrBattery, SrPawnCpu, SrPawnBoard, SrPawnMem, SrDisk, SrShell })
                 for (int i = 0; i + 1 < t.Length; i += 2) s[t[i]] = t[i + 1];
             sr = s;
             en = d;

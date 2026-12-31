@@ -12,7 +12,7 @@ namespace FoxideDisk
     public class Palette
     {
         public bool Dark;
-        public Color Back, Sidebar, ListBack, Surface, Surface2, Border, Text, Muted;
+        public Color Back, Sidebar, ListBack, Surface, Surface2, Inset, Border, Text, Muted;
         public Color Outline;
         public Color Accent, AccentHover, AccentText, Danger, Warning, Success, Info;
         public Color[] Series;
@@ -36,14 +36,14 @@ namespace FoxideDisk
             Small = new Font(Fluent.Ui, 12);
             Caption = new Font(Fluent.Ui, 12);
             Bold = new Font(Fluent.Ui, 14, true);
-            Section = new Font(Fluent.Ui, 16, true);
+            Section = new Font(Fluent.Ui, 14, true);
             Subtitle = new Font(Fluent.Ui, 14);
-            Title = new Font(Fluent.Display, 28, true);
-            Big = new Font(Fluent.Display, 24, true);
+            Title = new Font(Fluent.Display, 20, true);
+            Big = new Font(Fluent.Display, 22, true);
             Mono = new Font(Fluent.Mono, 13);
         }
 
-        /// <summary>Icon font (Segoe Fluent Icons). Sizes in the old code are points: 11 pt ≈ 14.7 px.</summary>
+        /// <summary>Icons: Graphics.Text draws the outlines of Glyphs.cs instead of the characters of this font. Sizes in the old code are points: 11 pt ≈ 14.7 px.</summary>
         public static Font Glyph(float pt)
         {
             Font f;
@@ -85,30 +85,28 @@ namespace FoxideDisk
         {
             bool dark = Fluent.Dark;
             var p = new Palette { Dark = dark };
-            p.Back = dark ? H(0xFF202020) : H(0xFFF3F3F3);
-            p.Sidebar = p.Back;
-            p.ListBack = Solid("B.Layer", p.Back);            // content layer over the window background (Mica)
-            p.Surface = Solid("B.Card", p.ListBack);          // card on the layer
-            p.Surface2 = dark ? Over(H(0x15FFFFFF), p.Surface) : Over(H(0x0A000000), p.Surface);   // tracks, chips
-            p.Border = dark ? Over(H(0x19FFFFFF), p.Surface) : Over(H(0x14000000), p.Surface);      // lines inside cards
-            p.Outline = Solid("B.Strong", p.Surface);
+            p.Back = Solid("B.Back", dark ? H(0xFF161618) : H(0xFFF2F2F7));
+            p.Sidebar = Solid("B.Side", p.Back);
+            p.ListBack = p.Back;
+            p.Surface = Solid("B.Card", p.Back);
+            p.Inset = Solid("B.Inset", p.Surface);            // tiles and fields inside a card
+            p.Surface2 = Solid("B.Fill", p.Surface);          // tracks, chips
+            p.Border = Solid("B.Sep", p.Surface);             // hairlines inside cards
+            p.Outline = Solid("B.Fill2", p.Surface);
             p.Text = Solid("B.Text", p.Surface);
             p.Muted = Solid("B.Text2", p.Surface);
-            p.Accent = Solid("B.Accent", p.Surface);
-            p.AccentHover = Solid("B.AccentLink", p.Surface);
-            p.AccentText = Solid("B.AccentText", p.Accent);
+            p.Accent = Solid("B.Btn", p.Surface);
+            p.AccentHover = Solid("B.Acc", p.Surface);
+            p.AccentText = H(0xFFFFFFFF);
             p.Danger = Solid("B.Bad", p.Surface);
-            p.Warning = dark ? H(0xFFFCE100) : H(0xFF9D5D00);
+            p.Warning = Solid("B.Warn", p.Surface);
             p.Success = Solid("B.Ok", p.Surface);
             p.Info = p.AccentHover;
             p.Series = dark
-                ? new[] { p.Accent, H(0xFF60CDFF), H(0xFF6CCB5F), H(0xFFD7A9FF), H(0xFFFF99A4) }
-                : new[] { p.Accent, H(0xFF0067C0), H(0xFF0F7B0F), H(0xFF8764B8), H(0xFFC42B1C) };
+                ? new[] { p.AccentHover, H(0xFF64B5FF), H(0xFF30D158), H(0xFFC58BF2), H(0xFFFF6961) }
+                : new[] { p.AccentHover, H(0xFF0A6ED1), H(0xFF1F7D36), H(0xFF8944AB), H(0xFFC9201A) };
             P = p;
         }
-
-        /// <summary>Card outline (Fluent CardStrokeColorDefault over the card).</summary>
-        public static Color CardStroke { get { return P.Dark ? Over(H(0x66000000), P.Surface) : Over(H(0x14000000), P.Surface); } }
 
         /// <summary>Opaque colour under an element: the card it sits in, else the content layer.</summary>
         public static Color BackOf(DependencyObject d)
@@ -117,8 +115,6 @@ namespace FoxideDisk
             {
                 var s = x as Stack;
                 if (s != null && s.Card) return P.Surface;
-                var fx = x as FxControl;
-                if (fx is StatTile || fx is Banner) return P.Surface;
             }
             return P.ListBack;
         }
